@@ -55,6 +55,11 @@ window.alIlmCloud = {
     const result = await request('runtime');
     if (result.error) throw Error(result.error);
   },
+  async readWebsite(url) {
+    const result = await request('web/read', JSON.stringify({url}));
+    if (result.error) throw Error(result.error);
+    return result.json;
+  },
   async search(query, provider) {
     const result = await request('search', JSON.stringify({query,provider}));
     if (result.error) throw Error(result.error);
