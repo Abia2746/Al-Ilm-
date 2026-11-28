@@ -126,13 +126,17 @@ export function restoreProjects(raw, validateBlocks) {
   const string = (x) => typeof x === 'string',
     number = (x) => Number.isFinite(x);
   requireValue(root.projects || (Array.isArray(root.notes) && Array.isArray(root.cards)));
+  function safeResearchURL(value) {
+    if (!string(value) || value.length > 500 || /[\s\\]/.test(value)) return false;
+    try { const u = new URL(value); return u.protocol === 'https:' && !!u.hostname && !u.username && !u.password && !u.port; } catch { return false; }
+  }
   function conversation(chat) {
     requireValue(Array.isArray(chat));
     for (const m of chat) {
       if (m.role === 'assistant') {
         requireValue(string(m.model));
         validateBlocks({ blocks: m.blocks });
-        if (m.toolSources !== undefined) requireValue(Array.isArray(m.toolSources) && m.toolSources.length <= 4 && m.toolSources.every(h => h && string(h.title) && h.title.length <= 300 && string(h.quote) && h.quote.length <= 800 && string(h.url) && h.url.length <= 500 && /^https:\/\/(?:en\.wikipedia\.org\/w\/index\.php\?oldid=\d+$|doi\.org\/10\.)/.test(h.url)));
+        if (m.toolSources !== undefined) requireValue(Array.isArray(m.toolSources) && m.toolSources.length <= 4 && m.toolSources.every(h => h && string(h.title) && h.title.length <= 300 && string(h.quote) && h.quote.length <= 800 && safeResearchURL(h.url) && (h.provider === undefined || (string(h.provider) && h.provider.length <= 60)) && (h.date === undefined || (string(h.date) && h.date.length <= 40))));
         if (m.artifactId !== undefined) requireValue(string(m.artifactId) && /^[a-f0-9-]{36}$/.test(m.artifactId));
       } else {
         requireValue(m.role === 'user' && string(m.content));
