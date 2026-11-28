@@ -83,7 +83,7 @@ def dispatch(req):
         if not isinstance(payload, str) or len(payload) > 2000:
             raise ValueError("Invalid search request.")
         return {"json": public_search(json.loads(payload))}
-    if route not in {"pdf", "ocr", "office", "office/read"}:
+    if route not in {"pdf", "ocr", "image/inspect", "office", "office/read"}:
         raise ValueError("This action requires the personal-host edition.")
     payload = req["body"]
     if not isinstance(payload, str) or len(payload) > 10_700_000:
@@ -101,6 +101,10 @@ def dispatch(req):
             headers.get("X-Read-Scan") == "yes",
             headers.get("X-Blue-Key") == "yes",
         )
+    elif route == "image/inspect":
+        from media import inspect_image
+
+        out = inspect_image(data)
     elif route == "ocr":
         from media import ocr
 
