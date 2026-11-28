@@ -72,8 +72,8 @@ def operator_candidates(source):
     families = (("+", "-", "*", "/", "//", "%"), ("==", "!=", "<", "<=", ">", ">="))
     alternatives = {op: tuple(x for x in family if x != op) for family in families for op in family}
     offsets = [0]
-    for line in source.splitlines(keepends=True):
-        offsets.append(offsets[-1] + len(line))
+    for line in source.split("\n")[:-1]:
+        offsets.append(offsets[-1] + len(line) + 1)
     candidates = []
     for token in tokenize.generate_tokens(io.StringIO(source).readline):
         if token.type != tokenize.OP or token.string not in alternatives:
