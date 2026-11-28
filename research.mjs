@@ -225,7 +225,9 @@ export function aqaPaperPairs(links) {
     if(!validSearchLink(link.url))continue;
     const u=new URL(link.url);
     if(!['www.aqa.org.uk','aqa.org.uk','filestore.aqa.org.uk'].includes(u.hostname))continue;
-    const match=decodeURIComponent(u.pathname).match(/AQA-(7182[123]|7192[123]|7162[123])-(QP|MS)-([A-Z]{3}\d{2})(?:\.|_)PDF$/i);
+    let path;
+    try { path=decodeURIComponent(u.pathname); } catch { continue; }
+    const match=path.match(/AQA-(7182[123]|7192[123]|7162[123])-(QP|MS)-([A-Z]{3}\d{2})(?:\.|_)PDF$/i);
     if(!match)continue;
     const [,code,kind,session]=match.map(v=>v.toUpperCase());
     const key=code+'-'+session;
