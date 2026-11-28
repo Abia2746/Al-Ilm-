@@ -55,6 +55,11 @@ window.alIlmCloud = {
     const result = await request('runtime');
     if (result.error) throw Error(result.error);
   },
+  async reviewSource(payload) {
+    const result=await request('code/review',JSON.stringify(payload));
+    if(result.error)throw Error(result.error);
+    return result.json;
+  },
   async readRepository(payload) {
     const result=await request('github/read',JSON.stringify(payload));
     if(result.error)throw Error(result.error);
