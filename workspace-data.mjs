@@ -140,6 +140,10 @@ export function restoreProjects(raw, validateBlocks) {
         if (m.websiteLinks !== undefined) requireValue(Array.isArray(m.websiteLinks) && m.websiteLinks.length <= 20 && m.websiteLinks.every(h => h && string(h.title) && h.title.length <= 300 && safeResearchURL(h.url)));
         if (m.paperPairs !== undefined) requireValue(Array.isArray(m.paperPairs) && m.paperPairs.length <= 12 && m.paperPairs.every(h => h && string(h.key) && string(h.subject) && string(h.code) && string(h.session) && string(h.year) && safeResearchURL(h.paper) && safeResearchURL(h.scheme)));
         if (m.dataReports !== undefined) requireValue(Array.isArray(m.dataReports) && m.dataReports.length<=4 && m.dataReports.every(d=>d && string(d.name) && d.name.length<=200 && Number.isInteger(d.rowCount) && d.rowCount>0 && d.rowCount<=10000 && Number.isInteger(d.numericCount) && d.numericCount>=0 && d.numericCount<=100 && typeof d.sampled==='boolean' && Array.isArray(d.series) && d.series.length<=12 && d.series.every(v=>string(v)&&v.length<=120) && Array.isArray(d.points) && d.points.length<=100 && d.points.every(p=>p && string(p.label) && p.label.length<=80 && Array.isArray(p.values) && p.values.length===d.series.length && p.values.every(v=>v===null||number(v)))));
+        if (m.repository !== undefined) {
+          const v=m.repository;
+          requireValue(v && string(v.repo) && /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/.test(v.repo) && !['.','..'].includes(v.repo.split('/')[1]) && string(v.branch) && v.branch.length<=250 && string(v.commit) && /^[a-f0-9]{40}$/.test(v.commit) && string(v.description) && v.description.length<=500 && typeof v.truncated==='boolean' && Array.isArray(v.files) && v.files.length<=300 && v.files.every(f=>f && string(f.path) && f.path.length<=300 && f.path.split('/').every(p=>p&&!p.startsWith('.')&&!/[\x00-\x1f\\]/.test(p)) && number(f.size) && f.size>=0));
+        }
         if (m.artifactId !== undefined) requireValue(string(m.artifactId) && /^[a-f0-9-]{36}$/.test(m.artifactId));
       } else {
         requireValue(m.role === 'user' && string(m.content));
