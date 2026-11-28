@@ -30,3 +30,11 @@ test('repository intent handles common typing mistakes',()=>{
  assert.ok(repositoryIntent('Review my codebase'));
  assert.equal(repositoryIntent('Explain attachment theory'),false);
 });
+
+test('general product audit does not select unrelated test fixtures',()=>{
+ const all=[...files,{path:'index.html',size:2000},{path:'github_connection.py',size:10000},{path:'test_github_connection.py',size:3000},{path:'chat-data.test.mjs',size:2000}];
+ const question='Inspect my Al-Ilm repository. Investigate the interface, coding capabilities, response quality and architectural weaknesses. Identify problems using actual source-code evidence and propose improvements.';
+ const chosen=chooseRepositoryFiles(all,question);
+ assert.deepEqual(chosen.map(f=>f.path),['streamlit_app.py','workspace.mjs','cloud_workspace.py','device.mjs','style.css']);
+ assert.equal(chooseRepositoryFiles(all,'Inspect test_github_connection.py')[0].path,'test_github_connection.py');
+});
