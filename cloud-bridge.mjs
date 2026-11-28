@@ -75,6 +75,11 @@ window.alIlmCloud = {
     const result = await request('runtime');
     if (result.error) throw Error(result.error);
   },
+  async repairPython(payload) {
+    const result=await request('code/repair',JSON.stringify(payload));
+    if(result.error)throw Error(result.error);
+    return result.json;
+  },
   async testSnippet(payload) {
     const result=await request('code/test-snippet',JSON.stringify(payload));
     if(result.error)throw Error(result.error);
