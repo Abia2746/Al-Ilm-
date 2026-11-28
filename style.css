@@ -881,3 +881,18 @@ html.embedded-workspace .chat-thread{padding-top:.65rem;padding-bottom:1.5rem}
 .visual-response .visual-choice{display:block;width:100%;text-align:left;min-height:44px;margin:6px 0;background:var(--paper);border:1px solid var(--line);color:var(--ink)}
 .visual-response .visual-choice:hover{border-color:#4d91ef}
 @media(max-width:420px){.visual-response{padding:12px}.visual-sliders{grid-template-columns:1fr}.visual-bar-row{gap:6px;font-size:.8rem}}
+
+/* Adaptive study and speech answer affordances; semantic colour plus explicit labels. */
+.study-card{margin:.8rem 0;padding:12px 14px;border-inline-start:3px solid var(--line);border-radius:7px;background:var(--card);white-space:pre-wrap}
+.study-card>strong{display:block;font-size:.86rem;font-weight:650;margin-bottom:.25rem}
+.message.assistant .study-card p{white-space:pre-wrap;margin:.25rem 0;line-height:1.6}
+.study-question{border-inline-start-color:#4d91ef}
+.study-feedback{border-inline-start-color:#c68c35}
+.study-explanation{border-inline-start-color:#8e79ce}
+.study-summary{border-inline-start-color:#398d71}
+.study-reference{border-inline-start-color:#4d91ef}
+.study-actions{display:flex;flex-wrap:wrap;gap:6px;margin:.65rem 0}
+.study-actions button{min-height:42px;padding:.45rem .75rem;font-size:.8rem;border-radius:20px;background:var(--card);border:1px solid var(--line);color:var(--ink)}
+.study-actions button:hover{border-color:var(--mute)}
+.dictation-note{margin:4px 0;font-size:.78rem;line-height:1.45;color:var(--mute)}
+.compose-bar .composer-voice.recording{color:#c44b50;background:var(--soft)}
