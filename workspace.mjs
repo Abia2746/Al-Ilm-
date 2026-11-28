@@ -725,8 +725,17 @@ function renderPreparedChange(parent,review,message){
     return;
   }
   note(card,review.check+' · '+(review.validation||'Existing file content preserved; behavioral tests not run.'));
-  el(card,'pre',review.patch);
-  const result=el(card,'div');
+  const diff=el(card,'div');diff.className='diff-card';
+  const lines=review.patch.split('\n');
+  const added=lines.filter(l=>l.startsWith('+')&&!l.startsWith('+++')).length,removed=lines.filter(l=>l.startsWith('-')&&!l.startsWith('---')).length;
+  const toolbar=el(diff,'div');toolbar.className='diff-toolbar';
+  el(toolbar,'strong',review.path);
+  const additions=el(toolbar,'span','+'+added);additions.className='diff-count-add';
+  const deletions=el(toolbar,'span','−'+removed);deletions.className='diff-count-remove';
+  button(toolbar,'Copy diff',()=>navigator.clipboard.writeText(review.patch));
+  const pre=el(diff,'pre');pre.tabIndex=0;pre.setAttribute('aria-label','Proposed changes');
+  for(const line of lines){const row=el(pre,'span',line||' ');row.className='diff-line '+(line.startsWith('@@')?'diff-hunk':line.startsWith('+++')||line.startsWith('---')?'diff-meta':line.startsWith('+')?'diff-add':line.startsWith('-')?'diff-remove':'diff-context');}
+  const result=el(card,'div');result.className='publish-result';
   button(card,'Approve and publish draft PR',async()=>{
     if(busy)throw Error('Finish the current response first.');
     if(review.published)throw Error('This change has already been published.');
@@ -1072,7 +1081,8 @@ function chat() {
           });
         }
       }
-      button(a, 'Branch from this reply', () => {
+      const replyActions=el(a,'div');replyActions.className='reply-actions';replyActions.setAttribute('aria-label','Response actions');
+      button(replyActions, 'Branch from this reply', () => {
         if (busy) throw Error('Finish or stop the current response first.');
         const original = p.chatTitle || p.chat[0].content.slice(0, 60);
         (p.threads ??= []).push({ title: original, chat: p.chat });
@@ -1081,8 +1091,8 @@ function chat() {
         save();
         show('Chat');
       });
-      button(a, 'Read aloud', () => readAloud(blockText(m.blocks)));
-      button(a, 'Save as editable page', () => {
+      button(replyActions, 'Read aloud', () => readAloud(blockText(m.blocks)));
+      button(replyActions, 'Save as editable page', () => {
         const page = {
           id:crypto.randomUUID(),
           title: (p.chatTitle || m.model + ' response').slice(0, 200),
@@ -1095,7 +1105,15 @@ function chat() {
         save();
         show('Artifacts');
       });
-      button(a, 'Copy response', () => navigator.clipboard.writeText(blockText(m.blocks)+researchBibliography(m.toolSources)));
+      const copyReply=button(replyActions, 'Copy response', async()=>{await navigator.clipboard.writeText(blockText(m.blocks)+researchBibliography(m.toolSources));copyReply.textContent='Copied';});
+      const glyphs=['branch','speaker','file','copy'];
+      const paths={branch:['M6 3v13a4 4 0 0 0 4 4h8','M14 16l4 4-4 4','M3 6l3-3 3 3'],speaker:['M3 9v6h4l5 4V5L7 9H3','M16 9a4 4 0 0 1 0 6','M19 6a8 8 0 0 1 0 12'],file:['M6 3h8l4 4v14H6z','M14 3v5h4','M9 13h6','M9 17h6'],copy:['M8 8h12v12H8z','M16 8V4H4v12h4']};
+      [...replyActions.querySelectorAll('button')].forEach((b,i)=>{
+        const label=b.textContent;b.setAttribute('aria-label',label);b.title=label;
+        const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');
+        for(const d of paths[glyphs[i]]){const path=document.createElementNS(svg.namespaceURI,'path');path.setAttribute('d',d);svg.append(path);}
+        b.replaceChildren(svg);
+      });
       if (m.artifactId && p.pages?.some(page=>page.id===m.artifactId)) {
         const page=p.pages.find(page=>page.id===m.artifactId);
         const artifact=el(a,'div');artifact.className='chat-artifact';
@@ -1159,16 +1177,20 @@ function chat() {
   const q = input(composer, 'Message');
   q.placeholder = 'Ask Al-ʿIlm…';
   q.value = p.draft || '';
+  const resizeComposer=()=>{q.style.height='auto';q.style.height=Math.min(168,Math.max(46,q.scrollHeight))+'px';};
   q.oninput = () => {
     p.draft = q.value;
+    resizeComposer();
     save();
   };
+  requestAnimationFrame(()=>{if(q.isConnected)resizeComposer();});
   const bar = el(composer, 'div');
   bar.className = 'compose-bar';
   const plus = button(bar, '＋', () => $('toolbox').showModal());
   plus.setAttribute('aria-label', 'Add files and tools');
   plus.title = 'Add files and tools';
-  const tune = button(bar, 'Chat options', openPreferences);
+  plus.className='composer-add';
+  const tune = button(bar, 'Tools & reasoning', openPreferences);
   tune.className = 'tune';
   q.rows = 2;
   const options = el(prefs, 'div');
