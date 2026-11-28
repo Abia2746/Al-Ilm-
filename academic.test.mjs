@@ -283,3 +283,29 @@ test('practice packs combine facets, retain origin and separate scheme text from
   );
   assert.throws(() => practiceDocument([]));
 });
+
+test('passage ranking ignores question words and substrings, deduplicates repeated evidence and preserves original line references', () => {
+  const quote = 'Interference disrupts retrieval from memory.';
+  const sources = [
+    {
+      title: 'Notes',
+      text: [
+        'The lawn is wet.',
+        'Memory.',
+        quote,
+        quote,
+        'Memory and law.',
+        'Memory formation.',
+      ].join('\n'),
+    },
+  ];
+  const hits = evidence('How does interference disrupt memory?', sources);
+  assert.equal(hits[0].quote, quote);
+  assert.equal(hits[0].line, 3);
+  assert.equal(hits.filter((hit) => hit.quote === quote).length, 1);
+  assert.deepEqual(evidence('the and how', sources), []);
+  assert.deepEqual(
+    evidence('law', sources).map((hit) => hit.line),
+    [5],
+  );
+});

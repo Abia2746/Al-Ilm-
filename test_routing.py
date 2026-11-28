@@ -25,6 +25,34 @@ class Routing(unittest.TestCase):
             "Exact arithmetic",
         )
 
+    def test_exact_percentage_and_division_in_chat(self):
+        examples = {
+            "What is 17.5% of 80?": "14",
+            "Calculate 0.1 percent of .25": "0.00025",
+            "Calculate percentage change from 24 to 18": "-25%",
+            "Percentage change from 3 to 4": "100/3%",
+            "percentage change from 0 to 3": "Percentage change from zero is undefined.",
+            "-1 ÷ 8": "-0.125",
+            "100 divided by 15": "20/3",
+            "1 / 0": "Division by zero is undefined.",
+        }
+        import json
+
+        for question, expected in examples.items():
+            with self.subTest(question=question):
+                result = generate(
+                    {
+                        "messages": [{"role": "user", "content": question}],
+                        "mode": "Auto",
+                    }
+                )
+                self.assertEqual(result["model"], "Exact arithmetic")
+                self.assertEqual(
+                    json.loads(result["response"])["blocks"][0]["text"], expected
+                )
+        self.assertIsNone(exact_math("Explain when to use 10% of 20."))
+        self.assertIsNone(exact_math("percentage change from -3 to 4"))
+
     def test_auto_modes(self):
         self.assertEqual(auto_mode([{"content": "Evaluate the claim"}]), "High")
         self.assertEqual(auto_mode([{"content": "Explain this"}]), "Medium")

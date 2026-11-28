@@ -124,21 +124,71 @@ export function indexPaper(paper, scheme, taxonomy = topics, blueChoices = null)
   });
 }
 
+const queryStopwords = new Set(
+  'a an the is are was were be been being of for to and or in on at by with from what which who how do does did can could would should this that these those me please explain describe compare discuss'.split(
+    ' ',
+  ),
+);
+function passageTokens(value) {
+  return (
+    value
+      .normalize('NFKC')
+      .toLowerCase()
+      .match(/[\p{L}\p{N}]+/gu) || []
+  );
+}
 export function evidence(query, sources) {
-  const words = [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || [])];
-  return sources
-    .flatMap((source) =>
-      source.text.split(/\r?\n/).map((quote, i) => ({
-        title: source.title,
-        ...(source.url ? { url: source.url } : {}),
-        line: i + 1,
-        quote,
-        score: words.filter((w) => quote.toLowerCase().includes(w)).length,
-      })),
-    )
-    .filter((hit) => hit.score)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 8);
+  const terms = new Set(passageTokens(query).filter((word) => !queryStopwords.has(word)));
+  if (!terms.size) return [];
+  const frequencies = new Map();
+  const candidates = [];
+  let count = 0,
+    totalLength = 0;
+  for (const source of sources) {
+    source.text.split(/\r?\n/).forEach((quote, i) => {
+      const tokens = passageTokens(quote);
+      if (!tokens.length) return;
+      count++;
+      totalLength += tokens.length;
+      const matched = new Map();
+      for (const term of tokens)
+        if (terms.has(term)) matched.set(term, (matched.get(term) || 0) + 1);
+      if (!matched.size) return;
+      for (const term of matched.keys()) frequencies.set(term, (frequencies.get(term) || 0) + 1);
+      candidates.push({
+        matched,
+        length: tokens.length,
+        hit: {
+          title: source.title,
+          ...(source.url ? { url: source.url } : {}),
+          line: i + 1,
+          quote,
+          score: matched.size,
+        },
+      });
+    });
+  }
+  const average = totalLength / count;
+  // BM25 on individual lines keeps every retrieved passage addressable in the original.
+  for (const item of candidates) {
+    item.rank = 0;
+    for (const [term, frequency] of item.matched) {
+      const docs = frequencies.get(term);
+      item.rank +=
+        (Math.log1p((count - docs + 0.5) / (docs + 0.5)) * frequency * 2.2) /
+        (frequency + 1.2 * (0.25 + (0.75 * item.length) / average));
+    }
+  }
+  const distinct = new Set();
+  const results = [];
+  for (const { hit } of candidates.sort((a, b) => b.rank - a.rank)) {
+    const key = hit.quote.trim().replace(/\s+/g, ' ').toLowerCase();
+    if (distinct.has(key)) continue;
+    distinct.add(key);
+    results.push(hit);
+    if (results.length === 8) break;
+  }
+  return results;
 }
 
 export function review(card, recalled, now = Date.now()) {
