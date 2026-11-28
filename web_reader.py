@@ -72,7 +72,7 @@ def fetch_public(url, limit, deadline, allowed_host=None, allowed_path=None):
         conn = PinnedHTTPS(host, ip, min(left, 8))
         try:
             conn.request("GET", path, headers={"User-Agent": AGENT, "Accept-Encoding": "identity",
-                                               "Accept": "text/html,application/pdf,text/plain"})
+                                               "Accept": "text/html,application/pdf,text/plain,text/csv,application/json,application/xml"})
             response = conn.getresponse()
             if response.status in (301, 302, 303, 307, 308):
                 location = response.getheader("Location")
@@ -158,31 +158,32 @@ def read_website(payload):
     if not isinstance(payload, dict):
         raise ValueError("Invalid website request.")
     url = payload.get("url")
-    original_host, _, _ = public_target(url)
+    public_target(url)
     if not SLOT.acquire(blocking=False):
         raise ValueError("Website reader is busy. Try again later.")
     try:
         deadline = time.monotonic() + 25
-        # Respect robots rules when published; an unavailable robots file is not a bypass.
-        p = urlsplit(url)
-        robots_url = urlunsplit((p.scheme, p.netloc, "/robots.txt", "", ""))
-        parser = None
-        try:
-            _, _, robots = fetch_public(robots_url, 250000, deadline, original_host)
-        except ValueError as exc:
-            if str(exc) != "Website returned HTTP 404.":
-                raise ValueError("Could not establish website crawling permissions.") from None
-        else:
-            parser = RobotFileParser()
-            parser.parse(robots.decode("utf-8", "replace").splitlines())
-            if not parser.can_fetch(AGENT, url):
-                raise ValueError("Website robots rules disallow this read.")
-        final, kind, body = fetch_public(url, MAX_BYTES, deadline, original_host,
-                                         (lambda target: parser.can_fetch(AGENT, target)) if parser else None)
-        # Cross-origin redirects require separate explicit reading rather than silently
-        # bypassing the destination's robots rules.
-        if urlsplit(final).hostname != p.hostname:
-            raise ValueError("Website redirected to another host. Open the final URL directly.")
+        # Check crawling permissions for every origin before following a redirect.
+        # The robots request itself uses the same pinned-public-address transport.
+        policies = {}
+        def permitted(target):
+            parts = urlsplit(target)
+            origin = (parts.scheme, parts.netloc.lower())
+            if origin not in policies:
+                robots_url = urlunsplit((parts.scheme, parts.netloc, "/robots.txt", "", ""))
+                try:
+                    _, _, robots = fetch_public(robots_url, 250000, deadline)
+                except ValueError as exc:
+                    if str(exc) not in ("Website returned HTTP 404.", "Website returned HTTP 410."):
+                        raise ValueError("Could not establish website crawling permissions.") from None
+                    policies[origin] = None
+                else:
+                    policy = RobotFileParser()
+                    policy.parse(robots.decode("utf-8", "replace").splitlines())
+                    policies[origin] = policy
+            policy = policies[origin]
+            return policy is None or policy.can_fetch(AGENT, target)
+        final, kind, body = fetch_public(url, MAX_BYTES, deadline, allowed_path=permitted)
         if body.startswith(b"%PDF-") and kind in ("application/pdf", "application/octet-stream"):
             from documents import extract_pdf
             extracted = extract_pdf(body)
@@ -190,9 +191,10 @@ def read_website(payload):
                     "text": extracted["text"][:200000], "kind": "pdf", "links": [],
                     "pages": extracted["pages"], "last": extracted["last"],
                     "truncated": extracted["last"] < extracted["pages"] or len(extracted["text"])>200000}
-        if kind not in ("text/html", "application/xhtml+xml", "text/plain"):
-            raise ValueError("Only HTML, plain text and PDF documents are supported.")
-        if kind == "text/plain":
+        text_types = ("text/plain", "text/csv", "text/tab-separated-values", "application/json", "application/xml", "text/xml")
+        if kind not in ("text/html", "application/xhtml+xml", *text_types):
+            raise ValueError("Only HTML, plain text, CSV, JSON, XML and PDF documents are supported.")
+        if kind in text_types:
             text = body.decode("utf-8", "replace")
             return {"url": final,"title": final[:300],"kind":"text","text":text[:200000],"links":[],"truncated":len(text)>200000}
         parser = PageParser(final)
