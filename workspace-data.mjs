@@ -143,6 +143,7 @@ export function restoreProjects(raw, validateBlocks) {
       } else {
         requireValue(m.role === 'user' && string(m.content));
         if (m.excerpt !== undefined) requireValue(string(m.excerpt) && m.excerpt.length <= 12000);
+        if (m.fileEvidence !== undefined) requireValue(Array.isArray(m.fileEvidence) && m.fileEvidence.length <= 4 && m.fileEvidence.every((h,i) => h && h.id===i+1 && string(h.name) && h.name.length<=200 && ['pdf','docx','xlsx','pptx','txt','csv','md'].includes(h.kind) && string(h.coverage) && h.coverage.length<=250 && string(h.location) && h.location.length<=150 && string(h.quote) && h.quote.length<=700 && typeof h.matched==='boolean'));
         if (m.memoryHits !== undefined)
           requireValue(
             Array.isArray(m.memoryHits) &&
