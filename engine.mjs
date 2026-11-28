@@ -298,7 +298,13 @@ export function interactiveTables(parent) {
 export function studyRoute(prompt,previous){
  const s=String(prompt).trim();
  if(/^(?:stop|end|exit|finish)\s+(?:(?:the|this|my)\s+)?(?:study|tutoring|feynman)(?:\s+session)?[.! ]*$/i.test(s))return previous?{action:'end'}:null;
- if(/\b(?:feynman|socratic)\s+(?:technique|method|learning|tutoring)\b/i.test(s)&&!/\b(?:what is|what's|define|explain the|advantages of|history of)\b/i.test(s))return {action:'start',topic:s.replace(/^.*?\b(?:feynman|socratic)\s+(?:technique|method|learning|tutoring)\s*(?:on|for|with|to (?:learn|study)|:)?\s*/i,'').replace(/[.!?]+$/,'').trim().slice(0,240)};
+ const method=s.match(/\b(?:feynman|socratic)\s+(?:technique|method|learning|tutoring)\b/i);
+ if(method&&!/^(?:what is|what's|define|explain the|advantages of|history of)\b/i.test(s)){
+   const tail=s.slice(method.index+method[0].length);
+   const explicit=tail.match(/^\s*(?:on|for|with|to (?:learn|study)|:)\s+([^\n.!?]{1,240})/i);
+   const named=s.match(/(?:^|\n)Topic:\s*([^\n]{1,240})/i);
+   return {action:'start',topic:(named?.[1]||explicit?.[1]||'').trim()};
+ }
  const summary=/^(?:please\s+)?(?:(?:give|make|write|create|generate)\s+(?:me\s+)?(?:a\s+)?(?:short\s+)?summary|summari[sz]e)(?:\s+(?:this|it|the topic|my answer|what we covered|the lesson|the notes))?[.!? ]*$/i.test(s);
  const questions=/^(?:please\s+)?(?:generate|create|give me|ask me)\s+(?:some\s+|\d{1,2}\s+)?(?:practice |revision |test )?questions(?:\s+(?:on this|about this|on the topic))?[.!? ]*$/i.test(s);
  if(summary)return {action:'summary'};
