@@ -150,7 +150,8 @@ export async function researchBrief(query, searches, rank) {
   for (const source of documents.values()) {
     // Long abstracts often arrive as one paragraph. Preserve the exact source span for inspection.
     const found = rank(query, [source])[0];
-    if (found) hits.push({ ...found, provider: source.provider });
+    if (found) hits.push({ ...found, provider: source.provider, date: source.date || '' });
+    else if (source.provider === 'GOV.UK' || source.provider === 'Brave') hits.push({title:source.title,url:source.url,quote:source.text,line:1,score:0,provider:source.provider,date:source.date||''});
   }
   hits.sort((a, b) => b.score - a.score);
   return { query, hits, failed, discovered: documents.size };
@@ -196,4 +197,21 @@ export function selectChatTools(prompt, hasAttachment=false) {
   if(unsupported)return {kind:'unsupported'};
   if(url && !noWeb)return {kind:'url'};
   return {kind:'chat',research:web&&!noWeb,attachment:Boolean(hasAttachment),artifact};
+}
+
+export function validSearchLink(value) {
+  if (typeof value !== 'string' || value.length > 500 || /[\s\\]/.test(value)) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !!url.hostname && !url.username && !url.password && !url.port;
+  } catch { return false; }
+}
+export function publicSearchQuery(prompt) {
+  return String(prompt).trim().replace(/^(?:please\s+)?(?:search (?:the )?(?:web|internet|online)(?: for)?|look up|browse for|research|find online)\s+/i,'').trim().slice(0,300);
+}
+export async function chatSearch(query, providers, rank) {
+  const brief = await researchBrief(query,providers,rank);
+  // Provider relevance is meaningful even when a snippet omits the exact query words.
+  // Never fabricate passages; preserve title, text and provenance from the returned index.
+  return brief;
 }
