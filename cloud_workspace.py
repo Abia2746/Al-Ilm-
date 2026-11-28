@@ -72,6 +72,11 @@ def prepare_runtime(dest):
 
 def dispatch(req):
     route = req["path"]
+    if route == "search":
+        payload = req.get("body")
+        if not isinstance(payload, str) or len(payload) > 2000:
+            raise ValueError("Invalid search request.")
+        return {"json": public_search(json.loads(payload))}
     if route not in {"pdf", "ocr", "office", "office/read"}:
         raise ValueError("This action requires the personal-host edition.")
     payload = req["body"]
@@ -108,3 +113,78 @@ def dispatch(req):
             "binary": base64.b64encode(binary).decode(),
         }
     return {"json": out}
+
+# Fixed endpoints only: the client cannot supply a destination or credentials.
+def public_search(payload, request_json=None):
+    import os
+    import re
+    import html
+    from urllib.parse import urlencode, urlsplit
+    from urllib.request import Request, build_opener, HTTPRedirectHandler
+
+    if not isinstance(payload, dict):
+        raise ValueError("Invalid search request.")
+    query = payload.get("query")
+    provider = payload.get("provider")
+    if not isinstance(query, str) or not 1 <= len(query.strip()) <= 300:
+        raise ValueError("Enter a public search query of 1–300 characters.")
+    query = query.strip()
+    headers = {"Accept": "application/json", "User-Agent": "Al-Ilm/1.0"}
+    if provider == "govuk":
+        endpoint = "https://www.gov.uk/api/search.json"
+        params = {"q": query, "count": 6, "fields": "title,description,link,public_timestamp"}
+    elif provider == "brave":
+        key = os.environ.get("ALILM_BRAVE_SEARCH_KEY")
+        if not key or os.environ.get("ALILM_ENABLE_PAID_SEARCH") != "yes":
+            raise ValueError("General web index is not configured by the app operator.")
+        endpoint = "https://api.search.brave.com/res/v1/web/search"
+        params = {"q": query, "count": 6, "safesearch": "strict", "text_decorations": "false"}
+        headers["X-Subscription-Token"] = key
+    else:
+        raise ValueError("Unknown search provider.")
+
+    class NoRedirect(HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+
+    def fetch_json(url, request_headers):
+        opener = build_opener(NoRedirect())
+        with opener.open(Request(url, headers=request_headers), timeout=12) as response:
+            raw = response.read(1_000_001)
+        if len(raw) > 1_000_000:
+            raise ValueError("Search response too large.")
+        return json.loads(raw)
+
+    data = (request_json or fetch_json)(endpoint + "?" + urlencode(params), headers)
+    items = data.get("results", []) if provider == "govuk" else data.get("web", {}).get("results", [])
+    if not isinstance(items, list):
+        raise ValueError("Invalid search response.")
+
+    def clean(value, limit):
+        if not isinstance(value, str):
+            return ""
+        return html.unescape(re.sub(r"<[^>]{1,500}>", "", value[:10000])).strip()[:limit]
+
+    results = []
+    for item in items[:6]:
+        if not isinstance(item, dict):
+            continue
+        title = clean(item.get("title"), 300)
+        snippet = clean(item.get("description"), 800)
+        url = item.get("link") if provider == "govuk" else item.get("url")
+        if not isinstance(url, str) or len(url) > 500 or any(ord(c) <= 32 for c in url):
+            continue
+        if provider == "govuk" and url.startswith("/") and not url.startswith("//"):
+            url = "https://www.gov.uk" + url
+        try:
+            parsed = urlsplit(url)
+            if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.port:
+                continue
+            if provider == "govuk" and parsed.hostname != "www.gov.uk":
+                continue
+        except ValueError:
+            continue
+        if title and snippet:
+            results.append({"title": title, "text": snippet, "url": url, "provider": provider,
+                            "date": clean(item.get("public_timestamp") or item.get("page_age"), 40)})
+    return {"results": results}
