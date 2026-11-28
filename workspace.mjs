@@ -1,6 +1,6 @@
 import { projectSkills, validSkill, restoreProjects } from './workspace-data.mjs';
 import { subjects, topics } from './topics.mjs';
-import { loadDevice, deviceChat, unloadDevice, deviceModel } from './device.mjs';
+import { loadDevice, deviceChat, unloadDevice, deviceModel, codingRequest } from './device.mjs';
 import { buildApp, drawProcess } from './builder.mjs';
 import {
   briefText,
@@ -175,6 +175,7 @@ function automaticBudget(messages, requested = 'Auto') {
   const text = messages.at(-1)?.content || '';
   if (/\b(?:comprehensive|exhaustive|deep research|line.by.line|step.by.step audit|architect(?:ure)?|full implementation)\b/i.test(text) || text.length > 6000) return 'Extra High';
   if (/\b(?:code|coding|programming|debug|implement|refactor|repository|github|python|javascript|prove|evaluate|critique|synthesi[sz]e|build|analyse|analyze|research)\b/i.test(text) || text.length > 1800) return 'High';
+  if (codingRequest(messages)) return 'High';
   if (messages.length > 1 || text.length > 250 || /\b(?:explain|compare|why|how)\b/i.test(text)) return 'Medium';
   return 'Instant';
 }
