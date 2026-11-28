@@ -623,3 +623,21 @@ body:has(.welcome):not(.using-tool) .welcome {
 .source-editor textarea[rows="14"]{min-height:300px}
 .source-editor pre,.repository-explorer pre{max-height:440px;overflow:auto;white-space:pre;max-width:100%}
 .repo-file{padding:.5rem 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+
+
+/* Conversation polish: neutral palette, uncluttered message chrome and one active surface. */
+:root{--paper:#fff;--card:#f7f7f8;--ink:#202123;--mute:#67676d;--line:#dedee1;--soft:#f0f0f1;--accent:#252525;--on:#fff}
+@media(prefers-color-scheme:dark){:root{--paper:#212121;--card:#303030;--ink:#ececec;--mute:#a5a5a5;--line:#424242;--soft:#303030;--accent:#e5e5e5;--on:#212121}}
+.appbar{position:sticky;top:0;z-index:5;border-bottom:0;min-height:52px}
+.canvas{width:min(100%,820px)}
+.message.user>strong:first-child{display:none}
+.message.user{max-width:85%;padding:.7rem 1rem}
+.message.user>p{margin:0}
+.message.assistant{padding:.5rem 0 1rem}
+.chat-thread{gap:1.25rem}
+.composer{border-radius:26px;margin-top:1rem;padding:.85rem .9rem .55rem}
+.compose-bar .stop-chat{margin-left:auto;border-radius:50%;background:var(--accent);color:var(--on);width:44px;height:44px;font-size:1.05rem}
+#tool-surface{border:0;padding-top:0}
+.tool-heading{position:sticky;top:52px;z-index:3;background:var(--paper)}
+.live-answer:empty::before{content:'Working…';color:var(--mute)}
+@media(max-width:520px){.canvas{padding-inline:.85rem}.message.user{max-width:92%}}
