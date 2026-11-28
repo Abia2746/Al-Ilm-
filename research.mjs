@@ -352,7 +352,7 @@ export function chooseRepositoryFiles(files,question,limit=5){
  ['style',/(?:^|\/)(?:style|styles)[./_-]/i,8],
  ['config',/(?:^|\/)(?:requirements\.txt|package\.json|pyproject\.toml|README\.md)$/i,7],
  ['test',/(?:^|\/)(?:test[_-]|tests\/)|\.test\.[a-z]+$/i,6]];
- const ranked=files.filter(f=>f&&typeof f.path==='string'&&f.path.length<=300&&Number.isFinite(f.size)&&f.size>0&&f.size<=100000&&/\.(?:py|mjs|cjs|js|jsx|ts|tsx|html|css|json|toml|md|yaml|yml|txt|go|rs|java|kt|swift|rb|php|vue|svelte)$/i.test(f.path)&&!/(?:^|\/)(?:node_modules|dist|build|vendor|generated|fixtures?|assets)(?:\/|$)|(?:lock\.json|\.min\.js|\.map)$/i.test(f.path)).map(f=>{
+ const ranked=files.filter(f=>f&&typeof f.path==='string'&&f.path.length<=300&&Number.isFinite(f.size)&&f.size>0&&f.size<=250000&&/\.(?:py|mjs|cjs|js|jsx|ts|tsx|html|css|json|toml|md|yaml|yml|txt|go|rs|java|kt|swift|rb|php|vue|svelte)$/i.test(f.path)&&!/(?:^|\/)(?:node_modules|dist|build|vendor|generated|fixtures?|assets)(?:\/|$)|(?:lock\.json|\.min\.js|\.map)$/i.test(f.path)).map(f=>{
  const p=f.path.toLowerCase(),c=categories.find(c=>c[1].test(p)),exact=words.filter(w=>p.includes(w)).length;
  return {...f,category:c?.[0]||'source',score:(c?.[2]||3)+exact*15+(text.includes(p)&&p.includes('.')?100:0)-Math.min(3,p.split('/').length-1)};
  }).sort((a,b)=>b.score-a.score||a.path.localeCompare(b.path));
