@@ -581,3 +581,12 @@ body:has(.welcome):not(.using-tool) .welcome {
 .citation-source-card small { display:block; margin:.2rem 0; }
 .citation-source-card p { white-space:pre-wrap; }
 .message .citation-source-title { text-align:left; color:var(--ink); font-weight:600; }
+
+
+/* Inline chat attachments with explicit extraction coverage. */
+.attachment-list { display:grid; gap:.45rem; margin:.6rem 0; }
+.attachment-item { border:1px solid var(--line); background:var(--card); border-radius:10px; padding:.65rem; min-width:0; }
+.attachment-item strong,.attachment-item small { display:block; overflow-wrap:anywhere; }
+.attachment-item small { color:var(--mute); margin:.2rem 0; }
+.attachment-item details { margin-top:.35rem; }
+.attachment-item p { max-height:12rem; overflow:auto; white-space:pre-wrap; }
