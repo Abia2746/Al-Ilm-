@@ -303,13 +303,17 @@ export function studyRoute(prompt,previous){
    const tail=s.slice(method.index+method[0].length);
    const explicit=tail.match(/^\s*(?:on|for|with|to (?:learn|study)|:)\s+([^\n.!?]{1,240})/i);
    const named=s.match(/(?:^|\n)Topic:\s*([^\n]{1,240})/i);
-   return {action:'start',topic:(named?.[1]||explicit?.[1]||'').trim()};
+   const sheet=/\b(?:master sheet|(?:my|the|supplied|attached)\s+(?:study\s+)?(?:notes|reference material|document|file|worksheet))\b/i.test(s);
+   const subject=s.match(/\b(?:AQA\s+)?(?:A[- ]Level\s+)?(?:Law|Psychology|Sociology|Biology|Chemistry|Physics|Mathematics|History|Geography)\b/i);
+   const stated=(named?.[1]||explicit?.[1]||'').trim();
+   return {action:'start',topic:stated||(sheet&&subject?subject[0]+' master sheet':''),requiresReference:sheet,legal:/\blegal arguments?\b|\bA[- ]Level Law\b/i.test(s),firstArgument:/\bfirst (?:legal )?argument\b/i.test(s)};
  }
  const summary=/^(?:please\s+)?(?:(?:give|make|write|create|generate)\s+(?:me\s+)?(?:a\s+)?(?:short\s+)?summary|summari[sz]e)(?:\s+(?:this|it|the topic|my answer|what we covered|the lesson|the notes))?[.!? ]*$/i.test(s);
  const questions=/^(?:please\s+)?(?:generate|create|give me|ask me)\s+(?:some\s+|\d{1,2}\s+)?(?:practice |revision |test )?questions(?:\s+(?:on this|about this|on the topic))?[.!? ]*$/i.test(s);
  if(summary)return {action:'summary'};
  if(questions)return {action:'questions'};
  if(!previous?.active)return null;
+ if(previous.requiresReference&&!previous.reference)return {action:'reference'};
  if(/^(?:hint|give me a hint|help|i don.t know|not sure|i.m not sure)[.!? ]*$/i.test(s))return {action:'hint'};
  if(/^(?:next(?: question)?|ask another question|skip)[.!? ]*$/i.test(s))return {action:'next'};
  if(/^(?:new topic|change topic)\s*[:\-]\s*/i.test(s))return {action:'start',topic:s.replace(/^(?:new topic|change topic)\s*[:\-]\s*/i,'').slice(0,240)};
@@ -317,14 +321,20 @@ export function studyRoute(prompt,previous){
  return {action:previous.topic?'answer':'topic'};
 }
 export function validStudyState(s){
- return !!s&&typeof s.active==='boolean'&&typeof s.topic==='string'&&s.topic.length<=240&&typeof s.question==='string'&&s.question.length<=350&&Number.isInteger(s.turn)&&s.turn>=0&&s.turn<=999&&typeof s.reference==='string'&&s.reference.length<=900&&typeof s.label==='string'&&s.label.length<=300;
+ return !!s&&typeof s.active==='boolean'&&typeof s.topic==='string'&&s.topic.length<=240&&typeof s.question==='string'&&s.question.length<=350&&Number.isInteger(s.turn)&&s.turn>=0&&s.turn<=999&&typeof s.reference==='string'&&s.reference.length<=900&&typeof s.label==='string'&&s.label.length<=300&&['requiresReference','legal','firstArgument'].every(k=>s[k]===undefined||typeof s[k]==='boolean');
 }
 const studyCard=(tone,title,text)=>({type:'study',tone,title,text});
-export function studyStart(topic='',reference='',label=''){
- const state={active:true,topic:String(topic).trim().slice(0,240),reference:String(reference).slice(0,900),label:String(label).slice(0,300),turn:0,question:''};
- if(!state.topic&&reference)state.topic='The supplied material';
- state.question=state.topic?'Explain '+state.topic+' in your own words, as if teaching someone who has never studied it. What is the central idea?':'Which topic would you like to learn?';
- return {state,blocks:[studyCard('question','Your turn',state.question),...(reference?[studyCard('reference','Study material',state.label||'Selected reference excerpt')]:[])]};
+export function studyStart(topic='',reference='',label='',options={}){
+ const state={active:true,topic:String(topic).trim().slice(0,240),reference:String(reference).slice(0,900),label:String(label).slice(0,300),turn:0,question:'',requiresReference:!!options.requiresReference,legal:!!options.legal,firstArgument:!!options.firstArgument};
+ if(!state.topic&&reference)state.topic=state.label?state.label.slice(0,240):'The supplied material';
+ if(state.requiresReference&&!state.reference){
+   state.question='Attach or paste the master sheet so I can quiz you on its actual content.';
+   return {state,blocks:[studyCard('reference','Master sheet needed',state.question+' I have recognised your study instructions; you do not need to repeat them.') ]};
+ }
+ if(state.reference&&state.legal&&state.firstArgument){
+   state.question='For the first legal argument in your supplied material, what is the legal issue, which statute or case governs it, and how would you apply the rule to the scenario?';
+ }else state.question=state.topic?'Explain '+state.topic+' in your own words, as if teaching someone who has never studied it. What is the central idea?':'Which topic would you like to learn?';
+ return {state,blocks:[studyCard('question',state.firstArgument?'Question 1 · Legal argument':'Your turn',state.question),...(reference?[studyCard('reference','Study material',state.label||'Selected reference excerpt')]:[])]};
 }
 export function studyPrompt(action,state,answer){
  const question=state.question||'Explain the central idea.';
