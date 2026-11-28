@@ -26,3 +26,23 @@ test('recall intervals incorporate failures',()=>{
  assert.equal(review(c,false,0).due,600000);
 });
 test('rejects untrusted response shapes',()=>assert.throws(()=>validateResponse({blocks:[{type:'html',text:'unsafe'}]})));
+import {checkFindings} from './academic.mjs';
+import {summarizeCSV} from './analysis-worker.mjs';
+test('research requires exact quotations associated with the referenced source',()=>{
+ const hits=[{quote:'First source text.',line:4,title:'Notes'}];
+ const checked=checkFindings(JSON.stringify({findings:[{claim:'Interpretation',source:1,quote:'source text'}]}),hits);
+ assert.equal(checked[0].line,4);
+ for(const f of [{source:2,quote:'source text'},{source:1,quote:'invented'},{source:1,quote:''}])
+   assert.throws(()=>checkFindings(JSON.stringify({findings:[{claim:'Claim',...f}]}),hits));
+});
+test('CSV recognises quoted commas, escaped quotes, CRLF, missing values and numeric means',()=>{
+ const result=summarizeCSV('Label,Score\r\n"a,""b""",3\r\nc,5\r\nd,\r\n');
+ assert.deepEqual(result,[['Label','3','—','—','—'],['Score','2','3','5','4']]);
+ assert.throws(()=>summarizeCSV('a,b\nx'));
+ assert.throws(()=>summarizeCSV('a\n"unterminated'));
+});
+import {markdownParts} from './markdown.mjs';
+test('Markdown keeps code fences literal and separates lists and headings',()=>{
+ assert.deepEqual(markdownParts('# Title\n- Item\n```html\n<b>x</b>\n```'),[
+ {tag:'h3',text:'Title'},{tag:'li',text:'Item'},{tag:'pre',text:'<b>x</b>'}]);
+});

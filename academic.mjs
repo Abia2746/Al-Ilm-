@@ -69,3 +69,15 @@ export function review(card, recalled, now=Date.now()) {
   return {...card,known:card.known+Number(recalled),missed:card.missed+Number(!recalled),
     days,due:now+(days?days*86400000:600000)};
 }
+
+export function checkFindings(raw,hits){
+  const parsed=JSON.parse(raw);
+  if(!Array.isArray(parsed.findings)||!parsed.findings.length||parsed.findings.length>12)throw Error('No valid cited findings returned.');
+  return parsed.findings.map(item=>{
+    const hit=hits[item.source-1];
+    if(!Number.isInteger(item.source)||!hit||typeof item.claim!=='string'||!item.claim.trim()||
+      typeof item.quote!=='string'||!item.quote.trim()||!hit.quote.includes(item.quote))
+      throw Error('A finding had an invalid source or quotation. Synthesis withheld.');
+    return {claim:item.claim,title:hit.title,line:hit.line,quote:item.quote};
+  });
+}

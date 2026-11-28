@@ -1,4 +1,5 @@
 """Run with Playwright Python and system Chromium. Uses a temporary browser profile."""
+import os
 import threading
 import unittest
 from http.server import ThreadingHTTPServer
@@ -12,7 +13,7 @@ class WorkspaceBrowser(unittest.TestCase):
         cls.http = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
         threading.Thread(target=cls.http.serve_forever, daemon=True).start()
         cls.pw = sync_playwright().start()
-        cls.browser = cls.pw.chromium.launch(executable_path='/usr/bin/chromium', args=['--no-sandbox'])
+        cls.browser = cls.pw.chromium.launch(executable_path=os.getenv('ALILM_CHROMIUM'), args=['--no-sandbox'])
 
     @classmethod
     def tearDownClass(cls):

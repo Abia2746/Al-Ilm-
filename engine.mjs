@@ -1,3 +1,4 @@
+import {renderMarkdown} from './markdown.mjs';
 export const modes=Object.freeze(['Instant','Medium','High','Extra High']);
 export function validateResponse(raw){
  const obj=typeof raw==='string'?JSON.parse(raw):raw;
@@ -22,7 +23,7 @@ export function renderBlocks(parent,blocks){
  const add=(p,tag,text)=>{const e=doc.createElement(tag);if(text!==undefined)e.textContent=text;p.append(e);return e};
  for(const b of validateResponse({blocks})){
  if(b.type==='heading')add(parent,'h2',b.text);
- if(b.type==='paragraph')add(parent,'p',b.text);
+ if(b.type==='paragraph')renderMarkdown(parent,b.text);
  if(b.type==='emphasis')add(parent,'strong',b.text);
  if(b.type==='recall'){const d=add(parent,'details');add(d,'summary',b.question);add(d,'p',b.answer)}
  if(b.type==='table'){const t=add(parent,'table'),h=add(t,'thead'),r=add(h,'tr');b.headers.forEach(x=>add(r,'th',x));const body=add(t,'tbody');b.rows.forEach(row=>{const tr=add(body,'tr');row.forEach(x=>add(tr,'td',x))})}

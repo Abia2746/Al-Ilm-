@@ -1,5 +1,5 @@
 import {generateLocal,modes,renderBlocks} from './engine.mjs';
-import {indexPaper,evidence,review} from './academic.mjs';
+import {indexPaper,evidence,review,checkFindings} from './academic.mjs';
 
 const $=id=>document.getElementById(id), panel=$('panel'), status=$('status');
 const fresh=name=>({name,assistant:'',notes:[],cards:[],papers:[],sources:[],tasks:[],chat:[]});
@@ -78,6 +78,11 @@ function importer(parent,target){
     target.value=/\.pdf$/i.test(file.name)?(await api('pdf',file,'application/pdf')).text:await file.text();
   }catch(err){status.textContent=err.message}};
 }
+async function citedAnalysis(kind,request,hits,target){
+  const out=await api(kind,JSON.stringify({request:{...request,passages:hits.map((h,i)=>({source:i+1,text:h.quote}))}}),'application/json');
+  const findings=checkFindings(out.response,hits);target.replaceChildren();el(target,'small','Draft interpretation · '+out.model);
+  for(const f of findings){const b=box(target);note(b,f.claim);el(b,'blockquote',f.quote);el(b,'small',f.title+' · line '+f.line)}
+}
 function papers(){
   const p=project(),title=input(panel,'Paper code and session','text'),year=input(panel,'Year','number'),q=input(panel,'Question paper text');importer(panel,q);
   const s=input(panel,'Corresponding mark scheme text');importer(panel,s);
@@ -91,6 +96,12 @@ function papers(){
     const a=box(results);el(a,'small',[paper.title,paper.year,'Q'+row.id,row.marks==null?'Marks unknown':row.marks+' marks'].join(' · '));el(a,'h2',row.topic);
     note(a,row.text);const d=el(a,'details');el(d,'summary','Practise and compare');const draft=input(d,'Your answer','textarea',row.draft||'');
     button(d,'Save answer',()=>{row.draft=draft.value;save()});const criteria=el(d,'details');el(criteria,'summary','View matched criteria');note(criteria,row.scheme||'No unique matching entry.');
+    if(row.scheme){
+      const feedback=el(d,'div');button(d,'Request criterion-by-criterion feedback',async()=>{
+        const hits=row.scheme.split('\n').map((quote,i)=>({title:paper.title+' · Q'+row.id+' scheme',line:i+1,quote}));
+        await citedAnalysis('examiner',{question:row.text,answer:needed(draft)},hits,feedback)
+      });
+    }
     button(a,'Correct topic',()=>{const v=prompt('Topic',row.topic)?.trim();if(v){row.topic=v;save();list()}});
   }}filter.oninput=list;list();
 }
@@ -100,6 +111,8 @@ function research(){
   const q=input(panel,'Search source passages','search'),out=el(panel,'div');
   button(panel,'Find evidence',()=>{out.replaceChildren();const hits=evidence(needed(q),p.sources);if(!hits.length)note(out,'No matching passage.');
     for(const h of hits){const b=box(out);note(b,h.quote);el(b,'small',h.title+' · line '+h.line)}});
+  button(panel,'Synthesise cited findings',async()=>{const query=needed(q),hits=evidence(query,p.sources);
+    if(!hits.length)throw Error('No matching passages to cite.');await citedAnalysis('research',{query},hits,out)});
   for(const src of p.sources){const d=el(panel,'details');el(d,'summary',src.title);note(d,src.text);button(d,'Remove source',()=>{p.sources.splice(p.sources.indexOf(src),1);save();show(active)})}
 }
 function tasks(){
