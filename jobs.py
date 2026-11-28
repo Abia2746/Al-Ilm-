@@ -20,7 +20,11 @@ class Jobs:
             db.execute(
                 "CREATE TABLE IF NOT EXISTS jobs(ticket TEXT PRIMARY KEY, due REAL, state TEXT, notes TEXT, result TEXT)"
             )
-            db.execute("UPDATE jobs SET state='waiting' WHERE state='running'")
+            db.execute("BEGIN IMMEDIATE")
+            columns = {row[1] for row in db.execute("PRAGMA table_info(jobs)")}
+            if "lease" not in columns:
+                db.execute("ALTER TABLE jobs ADD COLUMN lease TEXT")
+                db.execute("ALTER TABLE jobs ADD COLUMN expires REAL")
 
     def connect(self):
         return sqlite3.connect(self.path, timeout=10)
@@ -36,7 +40,7 @@ class Jobs:
         ticket = secrets.token_urlsafe(32)
         with closing(self.connect()) as db, db:
             db.execute(
-                "INSERT INTO jobs VALUES(?,?,?,?,?)",
+                "INSERT INTO jobs(ticket,due,state,notes,result) VALUES(?,?,?,?,?)",
                 (ticket, due, "waiting", notes, ""),
             )
         return ticket
@@ -57,13 +61,20 @@ class Jobs:
     def run_one(self):
         with self.lock, closing(self.connect()) as db:
             with db:
+                db.execute("BEGIN IMMEDIATE")
+                now = self.clock()
                 row = db.execute(
-                    "SELECT ticket,notes FROM jobs WHERE state='waiting' AND due<=? ORDER BY due LIMIT 1",
-                    (self.clock(),),
+                    "SELECT ticket,notes FROM jobs WHERE (state='waiting' AND due<=?) OR "
+                    "(state='running' AND COALESCE(expires,0)<=?) ORDER BY due,ticket LIMIT 1",
+                    (now, now),
                 ).fetchone()
                 if not row:
                     return False
-                db.execute("UPDATE jobs SET state='running' WHERE ticket=?", (row[0],))
+                lease = secrets.token_hex(16)
+                db.execute(
+                    "UPDATE jobs SET state='running',lease=?,expires=? WHERE ticket=?",
+                    (lease, now + 600, row[0]),
+                )
             try:
                 out = self.generate(
                     {
@@ -107,8 +118,8 @@ class Jobs:
                 )
             with db:
                 db.execute(
-                    "UPDATE jobs SET state=?,result=?,notes='' WHERE ticket=?",
-                    (state, json.dumps(result), row[0]),
+                    "UPDATE jobs SET state=?,result=?,notes='',lease=NULL,expires=NULL WHERE ticket=? AND lease=?",
+                    (state, json.dumps(result), row[0], lease),
                 )
             return True
 
