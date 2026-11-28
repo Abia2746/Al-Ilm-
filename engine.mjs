@@ -1,4 +1,4 @@
-import { renderMarkdown } from './markdown.mjs';
+import { renderMarkdown, appendCitationText } from './markdown.mjs';
 export const modes = Object.freeze(['Auto', 'Instant', 'Medium', 'High', 'Extra High']);
 export function validateResponse(raw) {
   const obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
@@ -9,7 +9,7 @@ export function validateResponse(raw) {
   };
   return obj.blocks.map((b) => {
     if (['heading', 'paragraph', 'emphasis'].includes(b.type))
-      return { type: b.type, text: str(b.text) };
+      return { type: b.type, text: str(b.text), ...(b.citations===true?{citations:true}:{}), ...(b.verbatim===true?{verbatim:true}:{}) };
     if (b.type === 'recall')
       return { type: b.type, question: str(b.question), answer: str(b.answer) };
     if (
@@ -21,6 +21,7 @@ export function validateResponse(raw) {
     )
       return {
         type: b.type,
+        ...(b.citations===true?{citations:true}:{}),
         headers: b.headers.map(str),
         rows: b.rows.map((r) => {
           if (!Array.isArray(r) || r.length !== b.headers.length) throw Error('Invalid row');
@@ -47,7 +48,7 @@ export async function generateLocal({ engine, messages, mode = 'Instant', signal
   });
   return validateResponse(raw);
 }
-export function renderBlocks(parent, blocks) {
+export function renderBlocks(parent, blocks, citations) {
   const doc = parent.ownerDocument;
   const add = (p, tag, text) => {
     const e = doc.createElement(tag);
@@ -56,9 +57,13 @@ export function renderBlocks(parent, blocks) {
     return e;
   };
   for (const b of validateResponse({ blocks })) {
-    if (b.type === 'heading') add(parent, 'h2', b.text);
-    if (b.type === 'paragraph') renderMarkdown(parent, b.text);
-    if (b.type === 'emphasis') add(parent, 'strong', b.text);
+    const refs=b.citations?citations:undefined;
+    if (b.type === 'heading') appendCitationText(add(parent, 'h2'),b.text,refs);
+    if (b.type === 'paragraph') {
+      if(b.verbatim){const p=add(parent,'p',b.text);p.className='source-verbatim';}
+      else renderMarkdown(parent, b.text, refs);
+    }
+    if (b.type === 'emphasis') appendCitationText(add(parent, 'strong'),b.text,refs);
     if (b.type === 'recall') {
       const d = add(parent, 'details');
       add(d, 'summary', b.question);
@@ -72,7 +77,7 @@ export function renderBlocks(parent, blocks) {
       const body = add(t, 'tbody');
       b.rows.forEach((row) => {
         const tr = add(body, 'tr');
-        row.forEach((x) => add(tr, 'td', x));
+        row.forEach((x) => appendCitationText(add(tr, 'td'),x,refs));
       });
     }
   }
