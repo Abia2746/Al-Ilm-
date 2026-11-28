@@ -241,6 +241,14 @@ class Handler(BaseHTTPRequestHandler):
             ):
                 return self.send_error(413)
             data = self.rfile.read(size)
+            if self.path == "/api/office":
+                from office import export_file, MIMES
+
+                request = json.loads(data)
+                kind = request["format"]
+                binary = export_file(kind, request["title"], request["body"])
+                self.send_data(200, binary, MIMES[kind])
+                return
             if self.path == "/api/pdf":
                 from documents import extract_pdf
 

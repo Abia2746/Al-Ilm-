@@ -106,11 +106,33 @@ export function restoreProjects(raw, validateBlocks) {
       if (m.role === 'assistant') {
         requireValue(string(m.model));
         validateBlocks({ blocks: m.blocks });
-      } else requireValue(m.role === 'user' && string(m.content));
+      } else {
+        requireValue(m.role === 'user' && string(m.content));
+        if (m.excerpt !== undefined) requireValue(string(m.excerpt) && m.excerpt.length <= 12000);
+        if (m.memoryHits !== undefined)
+          requireValue(
+            Array.isArray(m.memoryHits) &&
+              m.memoryHits.length <= 3 &&
+              m.memoryHits.every((h) => h && string(h.title) && string(h.quote)),
+          );
+      }
     }
     requireValue(!chat.length || chat[0].role === 'user');
   }
   for (const p of imported.projects) {
+    if (p.pages !== undefined) {
+      const validPage = (page) => page && string(page.title) && string(page.body);
+      requireValue(
+        Array.isArray(p.pages) &&
+          p.pages.every(
+            (page) =>
+              validPage(page) &&
+              Array.isArray(page.history) &&
+              page.history.length <= 20 &&
+              page.history.every(validPage),
+          ),
+      );
+    }
     requireValue(p.notes.every(string));
     requireValue(
       p.cards.every((c) => string(c.q) && string(c.a) && number(c.known) && number(c.missed)),

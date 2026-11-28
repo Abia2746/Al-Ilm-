@@ -372,3 +372,82 @@ class WorkspaceBrowser(unittest.TestCase):
         )
         self.page.get_by_label("Project", exact=True).select_option("0")
         self.assertEqual(self.page.locator("article").count(), 0)
+
+    def test_chat_document_pages_branch_and_project_recall(self):
+        import json
+        from docx import Document
+
+        requests = []
+
+        def respond(route):
+            requests.append(route.request.post_data_json)
+            route.fulfill(
+                content_type="application/json",
+                body=json.dumps(
+                    {
+                        "model": "Fixture",
+                        "response": json.dumps(
+                            {
+                                "blocks": [
+                                    {
+                                        "type": "paragraph",
+                                        "text": "Retrieval practice strengthens recall.",
+                                    }
+                                ]
+                            }
+                        ),
+                    }
+                ),
+            )
+
+        self.page.route("**/api/chat", respond)
+        self.page.get_by_text("Attach a document", exact=True).click()
+        self.page.get_by_label("Import TXT or PDF").set_input_files(
+            {
+                "name": "note.txt",
+                "mimeType": "text/plain",
+                "buffer": b"Retrieval from memory.",
+            }
+        )
+        self.fill("Message", "Explain retrieval")
+        self.click("Send to local model")
+        self.click("Save as editable page")
+        self.assertIn(
+            "Retrieval practice", self.page.get_by_label("Document text").input_value()
+        )
+        self.fill("Document title", "Study notes")
+        self.page.get_by_text("Saved versions", exact=True).click()
+        self.click("Save version")
+        self.fill("Document text", "Edited draft")
+        self.click("Restore version 1 · Study notes")
+        self.page.reload()
+        self.click("Artifacts")
+        self.assertIn(
+            "Retrieval practice", self.page.get_by_label("Document text").input_value()
+        )
+        with self.page.expect_download() as event:
+            self.click("Download Office file")
+        self.assertEqual(Document(event.value.path()).paragraphs[0].text, "Study notes")
+        self.click("Chat")
+        self.click("Branch from this reply")
+        self.page.get_by_text("Explain retrieval (branch)", exact=True).click()
+        self.fill("Search saved conversations", "unmatched")
+        self.assertEqual(
+            self.page.get_by_role(
+                "button", name="Explain retrieval", exact=True
+            ).count(),
+            0,
+        )
+        self.fill("Search saved conversations", "strengthens")
+        self.page.get_by_role("button", name="Explain retrieval", exact=True).wait_for()
+        self.click("New conversation")
+        self.page.get_by_label("Previous project conversations").select_option(
+            "Find relevant past messages"
+        )
+        self.fill("Message", "What strengthens recall?")
+        self.click("Send to local model")
+        self.page.get_by_text("Sources used in this message").click()
+        self.assertIn(
+            "Earlier project conversation", requests[-1]["messages"][-1]["content"]
+        )
+        self.assertIn("Retrieval from memory.", requests[0]["messages"][-1]["content"])

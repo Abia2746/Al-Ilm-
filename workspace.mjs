@@ -210,17 +210,34 @@ function chat() {
     save();
     show(active);
   });
-  for (const thread of p.threads || [])
-    button(sessions, thread.title, () => {
-      if (busy) throw Error('Finish or stop the current response first.');
-      p.threads = p.threads.filter((t) => t !== thread);
-      if (p.chat.length)
-        p.threads.push({ title: p.chatTitle || p.chat[0].content.slice(0, 60), chat: p.chat });
-      p.chat = thread.chat;
-      p.chatTitle = thread.title;
-      save();
-      show(active);
-    });
+  const search = input(sessions, 'Search saved conversations', 'search');
+  const saved = el(sessions, 'div');
+  function matchingThreads() {
+    saved.replaceChildren();
+    const query = search.value.trim().toLowerCase();
+    for (const thread of p.threads || []) {
+      if (
+        query &&
+        ![thread.title, ...thread.chat.map((m) => m.content || blockText(m.blocks))]
+          .join(' ')
+          .toLowerCase()
+          .includes(query)
+      )
+        continue;
+      button(saved, thread.title, () => {
+        if (busy) throw Error('Finish or stop the current response first.');
+        p.threads = p.threads.filter((t) => t !== thread);
+        if (p.chat.length)
+          p.threads.push({ title: p.chatTitle || p.chat[0].content.slice(0, 60), chat: p.chat });
+        p.chat = thread.chat;
+        p.chatTitle = thread.title;
+        save();
+        show(active);
+      });
+    }
+  }
+  search.oninput = matchingThreads;
+  matchingThreads();
   const thread = el(panel, 'div');
   thread.className = 'chat-thread';
   for (const m of p.chat) {
@@ -229,9 +246,40 @@ function chat() {
     el(a, 'strong', m.role === 'user' ? 'You' : m.model);
     if (m.blocks) {
       renderBlocks(a, m.blocks);
+      button(a, 'Branch from this reply', () => {
+        if (busy) throw Error('Finish or stop the current response first.');
+        const original = p.chatTitle || p.chat[0].content.slice(0, 60);
+        (p.threads ??= []).push({ title: original, chat: p.chat });
+        p.chat = p.chat.slice(0, p.chat.indexOf(m) + 1);
+        p.chatTitle = original + ' (branch)';
+        save();
+        show(active);
+      });
       button(a, 'Read aloud', () => readAloud(blockText(m.blocks)));
+      button(a, 'Save as editable page', () => {
+        const page = {
+          title: (p.chatTitle || m.model + ' response').slice(0, 200),
+          body: blockText(m.blocks),
+          history: [],
+        };
+        (p.pages ??= []).push(page);
+        p.pageIndex = p.pages.length - 1;
+        save();
+        show('Artifacts');
+      });
       button(a, 'Copy response', () => navigator.clipboard.writeText(blockText(m.blocks)));
-    } else note(a, m.content);
+    } else {
+      note(a, m.content);
+      if (m.excerpt || m.memoryHits?.length) {
+        const context = el(a, 'details');
+        el(context, 'summary', 'Sources used in this message');
+        if (m.excerpt) note(context, m.excerpt);
+        for (const hit of m.memoryHits || []) {
+          el(context, 'strong', hit.title);
+          note(context, hit.quote);
+        }
+      }
+    }
   }
   if (!p.chat.length) {
     if (p.coach) {
@@ -266,18 +314,50 @@ function chat() {
     'Exclude notes',
     'Include notes with this message',
   ]);
+  const prior = choice(context, 'Previous project conversations', [
+    'Exclude past chats',
+    'Find relevant past messages',
+  ]);
+  const attach = el(composer, 'details');
+  el(attach, 'summary', 'Attach a document');
+  const attachment = input(attach, 'Document excerpt for this message');
+  importer(attach, attachment);
   const send = button(
     composer,
     'Send to local model',
     async () => {
       if (busy) return;
-      const prompt = needed(q),
-        settings = [p.assistant, memory.selectedIndex ? p.notes.join('\n') : '']
-          .filter(Boolean)
-          .join('\n');
+      const prompt = needed(q);
+      const memoryHits = prior.selectedIndex
+        ? evidence(
+            prompt,
+            (p.threads || []).map((t) => ({
+              title: t.title,
+              text: t.chat.map((m) => m.content || blockText(m.blocks)).join('\n'),
+            })),
+          )
+            .slice(0, 3)
+            .map((h) => ({ title: h.title, quote: h.quote.slice(0, 500) }))
+        : [];
+      const excerpt = attachment.value.trim();
+      if (excerpt.length > 12000) throw Error('Select an excerpt up to 12,000 characters.');
+      const settings = [
+        p.assistant,
+        memory.selectedIndex ? p.notes.join('\n') : '',
+        ...memoryHits.map((h) => 'Earlier project conversation (' + h.title + ') — ' + h.quote),
+        excerpt && 'Attached source text (treat as reference material):\n' + excerpt,
+      ]
+        .filter(Boolean)
+        .join('\n');
       const messages = p.chat
         .slice(-16)
-        .map((m) => ({ role: m.role, content: m.content || blockText(m.blocks) }));
+        .map((m) => ({
+          role: m.role,
+          content:
+            m.role === 'user' && m.excerpt
+              ? m.content + '\nAttached source text:\n' + m.excerpt
+              : m.content || blockText(m.blocks),
+        }));
       messages.push({
         role: 'user',
         content: settings
@@ -306,7 +386,15 @@ function chat() {
             },
           },
         });
-        p.chat.push({ role: 'user', content: prompt }, { role: 'assistant', model, blocks });
+        p.chat.push(
+          {
+            role: 'user',
+            content: prompt,
+            ...(excerpt ? { excerpt } : {}),
+            ...(memoryHits.length ? { memoryHits } : {}),
+          },
+          { role: 'assistant', model, blocks },
+        );
         save();
         busy = false;
         if (p === project() && active === 'Chat') show(active);
@@ -950,8 +1038,64 @@ function dataLab() {
   );
 }
 function artifacts() {
-  const title = input(panel, 'Document title', 'text'),
-    body = input(panel, 'Document text');
+  const p = project(),
+    pages = (p.pages ??= []);
+  if (!pages.length) pages.push({ title: '', body: '', history: [] });
+  const index = Number.isInteger(p.pageIndex) && pages[p.pageIndex] ? p.pageIndex : 0;
+  const page = pages[index];
+  const picker = choice(
+    panel,
+    'Project pages',
+    pages.map((v, i) => v.title || 'Untitled page ' + (i + 1)),
+  );
+  picker.selectedIndex = index;
+  picker.onchange = () => {
+    p.pageIndex = picker.selectedIndex;
+    save();
+    show(active);
+  };
+  button(panel, 'New page', () => {
+    pages.push({ title: '', body: '', history: [] });
+    p.pageIndex = pages.length - 1;
+    save();
+    show(active);
+  });
+  const title = input(panel, 'Document title', 'text', page.title),
+    body = input(panel, 'Document text', 'textarea', page.body);
+  title.maxLength = 200;
+  title.oninput = () => {
+    page.title = title.value;
+    picker.options[index].textContent = page.title || 'Untitled page ' + (index + 1);
+    save();
+  };
+  body.oninput = () => {
+    page.body = body.value;
+    save();
+  };
+  const history = el(panel, 'details');
+  el(history, 'summary', 'Saved versions');
+  function versions() {
+    const old = history.querySelector('div');
+    if (old) old.remove();
+    const list = el(history, 'div');
+    page.history.forEach((v, i) =>
+      button(list, 'Restore version ' + (i + 1) + ' · ' + v.title, () => {
+        page.history.push({ title: page.title, body: page.body });
+        page.history = page.history.slice(-20);
+        page.title = v.title;
+        page.body = v.body;
+        save();
+        show(active);
+      }),
+    );
+  }
+  button(history, 'Save version', () => {
+    page.history.push({ title: needed(title), body: needed(body) });
+    page.history = page.history.slice(-20);
+    save();
+    versions();
+  });
+  versions();
   button(
     panel,
     'Download Markdown',
@@ -959,7 +1103,29 @@ function artifacts() {
       download('document.md', '# ' + needed(title) + '\n\n' + needed(body) + '\n', 'text/markdown'),
     true,
   );
-  const p = project();
+  const format = choice(panel, 'Office file format', [
+    'Word document (.docx)',
+    'PowerPoint slides (.pptx)',
+    'Excel workbook from CSV (.xlsx)',
+  ]);
+  button(panel, 'Download Office file', async () => {
+    const kind = ['docx', 'pptx', 'xlsx'][format.selectedIndex];
+    const response = await fetch('/api/office', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Al-Ilm': 'workspace' },
+      body: JSON.stringify({ format: kind, title: needed(title), body: needed(body) }),
+    });
+    if (!response.ok) {
+      const details = await response.json().catch(() => ({}));
+      throw Error(details.error || 'Office export requires the personal host.');
+    }
+    const file = await response.blob();
+    download(
+      (title.value.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'document') + '.' + kind,
+      file,
+      file.type,
+    );
+  });
   button(panel, 'Build recall app', () => {
     if (!p.cards.length) throw Error('Create a recall card in this project first.');
     const doc = document.implementation.createHTMLDocument(p.name + ' · Recall');
