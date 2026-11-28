@@ -189,7 +189,7 @@ class WorkspaceBrowser(unittest.TestCase):
         def model(route):
             payloads.append(route.request.post_data_json)
             blocks = [
-                {"type": "paragraph", "text": "**Fixture** answer"},
+                {"type": "paragraph", "text": r"**Fixture** answer $x^2=\frac{1}{4}$"},
                 {
                     "type": "recall",
                     "question": "Recall prompt",
@@ -208,6 +208,8 @@ class WorkspaceBrowser(unittest.TestCase):
         self.click("Send to local model")
         self.page.get_by_text("Recall prompt", exact=True).click()
         self.page.get_by_text("Revealed text").wait_for()
+        self.assertEqual(self.page.locator("math mfrac").first.text_content(), "14")
+        self.assertEqual(self.page.locator("math msup").first.text_content(), "x2")
         self.assertNotIn("Private memory", payloads[0]["messages"][-1]["content"])
         self.assertIn("Use short paragraphs", payloads[0]["messages"][-1]["content"])
         self.page.get_by_label("Project notes").select_option(

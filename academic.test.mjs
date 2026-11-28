@@ -318,3 +318,19 @@ test('CSV profiles report missing entries and linearly interpolated quartiles', 
   assert.equal(r.rows[1][1], '3');
   assert.equal(analyseCSV('n\n6').profiles[0].median, 6);
 });
+
+import { mathTree } from './markdown.mjs';
+test('native math supports fractions, roots and both scripts, and declines unsupported syntax', () => {
+  const m = mathTree(String.raw`\frac{x_i^2}{\sqrt{4}}`);
+  assert.equal(m[1][0], 'mfrac');
+  assert.equal(m[1][1][1][0], 'msubsup');
+  assert.equal(m[1][2][1][0], 'msqrt');
+  for (const invalid of [
+    '{x',
+    'x^',
+    'x^2^3',
+    String.raw`\href{bad}`,
+    '{'.repeat(400) + 'x' + '}'.repeat(400),
+  ])
+    assert.equal(mathTree(invalid), null);
+});

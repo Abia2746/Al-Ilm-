@@ -40,6 +40,85 @@ export function markdownParts(text) {
   if (code !== null) parts.push({ tag: 'pre', text: code.join('\n') });
   return parts;
 }
+// Parse a bounded subset of TeX. Unknown notation stays visible in its original form.
+export function mathTree(source) {
+  if (!source.trim() || source.length > 800) return null;
+  const tokens = source.match(/\\[a-zA-Z]+|\d+(?:\.\d+)?|[^\s]/gu) || [];
+  const commands = {
+    times: '×',
+    div: '÷',
+    pm: '±',
+    le: '≤',
+    ge: '≥',
+    ne: '≠',
+    approx: '≈',
+    cdot: '·',
+    pi: 'π',
+    theta: 'θ',
+    sigma: 'σ',
+    mu: 'μ',
+    alpha: 'α',
+    beta: 'β',
+  };
+  let at = 0;
+  function atom(depth) {
+    if (depth > 24) throw Error();
+    const t = tokens[at++];
+    if (!t) throw Error();
+    if (t === '{') {
+      const children = sequence(depth + 1);
+      if (tokens[at++] !== '}' || !children.length) throw Error();
+      return ['mrow', ...children];
+    }
+    if (t === '\\frac') return ['mfrac', atom(depth + 1), atom(depth + 1)];
+    if (t === '\\sqrt') return ['msqrt', atom(depth + 1)];
+    const v = t.startsWith('\\') ? commands[t.slice(1)] : t;
+    if (!v || typeof v !== 'string') throw Error();
+    if (/^\d/.test(v)) return ['mn', v];
+    if (/^\p{L}$/u.test(v)) return ['mi', v];
+    if (/^[+\-−=*×÷/(),.±≤≥≠≈·<>|!]$/u.test(v)) return ['mo', v];
+    throw Error();
+  }
+  function sequence(depth) {
+    const parts = [];
+    while (at < tokens.length && tokens[at] !== '}') {
+      const base = atom(depth);
+      let sub, sup;
+      while (tokens[at] === '^' || tokens[at] === '_') {
+        if (tokens[at++] === '^') {
+          if (sup) throw Error();
+          sup = atom(depth + 1);
+        } else {
+          if (sub) throw Error();
+          sub = atom(depth + 1);
+        }
+      }
+      parts.push(
+        sub && sup
+          ? ['msubsup', base, sub, sup]
+          : sup
+            ? ['msup', base, sup]
+            : sub
+              ? ['msub', base, sub]
+              : base,
+      );
+    }
+    return parts;
+  }
+  try {
+    const result = sequence(0);
+    return at === tokens.length && result.length ? ['math', ...result] : null;
+  } catch {
+    return null;
+  }
+}
+function mathElement(doc, [tag, ...children]) {
+  const element = doc.createElementNS('http://www.w3.org/1998/Math/MathML', tag);
+  for (const child of children)
+    element.append(typeof child === 'string' ? doc.createTextNode(child) : mathElement(doc, child));
+  return element;
+}
+
 export function renderMarkdown(parent, text) {
   const d = parent.ownerDocument;
   let list;
@@ -73,7 +152,24 @@ export function renderMarkdown(parent, text) {
       n.textContent = part.text;
       continue;
     }
-    for (const segment of part.text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g)) {
+    for (const segment of part.text.split(
+      /(\*\*[^*]+\*\*|`[^`]+`|\\\(.+?\\\)|\\\[.+?\\\]|\$\$[^$]+\$\$|\$(?!\s)[^$\n]+?(?<!\s)\$(?!\d))/g,
+    )) {
+      const display =
+        (segment.startsWith('$$') && segment.endsWith('$$')) ||
+        (segment.startsWith('\\[') && segment.endsWith('\\]'));
+      const delimited = segment.startsWith('\\(') && segment.endsWith('\\)');
+      const dollars = segment.startsWith('$') && segment.endsWith('$') && segment.length > 2;
+      if (display || delimited || dollars) {
+        const trim = display || delimited ? 2 : 1;
+        const tree = mathTree(segment.slice(trim, -trim));
+        if (tree) {
+          const math = mathElement(d, tree);
+          if (display) math.setAttribute('display', 'block');
+          n.append(math);
+          continue;
+        }
+      }
       const tag =
         segment.startsWith('**') && segment.endsWith('**')
           ? 'strong'
