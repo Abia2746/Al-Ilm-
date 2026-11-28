@@ -326,12 +326,9 @@ export function studyDocument(value,force=false){
    const h=line.match(/^\s*(#{1,4})\s+(.+)$/);
    const name=h?clean(line):'';
    if(h&&h[1].length===1&&name!==title){
-     flush();parent=name;
-     if(/pure economic loss/i.test(name))section={title:parent,lines:[]};
-     continue;
+     flush();parent=name;section={title:parent,lines:[]};continue;
    }
    if(h&&h[1].length===2){
-     if(section&&section.title===parent&&section.lines.length===0){section.title=parent+' · '+name;continue;}
      flush();section={title:[parent,name].filter(Boolean).join(' · ').slice(0,240),lines:[]};continue;
    }
    if(h&&name===title)continue;
@@ -344,7 +341,7 @@ export function studyDocument(value,force=false){
  for(const entry of sections){
    let remaining=entry.text;let n=1;
    while(remaining.length){
-     let end=Math.min(remaining.length,1100);
+     let end=Math.min(remaining.length,650);
      if(end<remaining.length){const cut=remaining.lastIndexOf('\n',end);if(cut>200)end=cut+1;}
      parts.push({title:entry.title+(n>1?' · continued '+n:''),text:remaining.slice(0,end)});
      remaining=remaining.slice(end);n++;
@@ -356,11 +353,11 @@ export function studyDocumentState(doc,part=0){
  if(!doc?.parts?.length)throw Error('Missing study material.');
  const index=Math.max(0,Math.min(part,doc.parts.length-1));
  const item=doc.parts[index];
- const initial=studyStart(item.title,item.text.slice(0,900),doc.title+' · section '+(index+1)+' of '+doc.parts.length,{requiresReference:true,legal:/\b(?:law|OLA|legal)\b/i.test(doc.title),firstArgument:false});
+ const initial=studyStart(item.title,item.text,doc.title+' · section '+(index+1)+' of '+doc.parts.length,{requiresReference:true,legal:/\b(?:law|OLA|legal)\b/i.test(doc.title),firstArgument:false});
  initial.state.documentIndex=index;
  initial.state.documentTotal=doc.parts.length;
  initial.state.documentTitle=doc.title;
- initial.state.question='Without looking at your notes, explain the key legal or subject principle in '+item.title+'. What would you recall first?';
+ initial.state.question='Without looking at your notes, explain the central principle in '+item.title+'. What would you recall first?';
  initial.blocks=[studyCard('summary','Study material received',doc.sections.length+' sections identified. I’ll use your supplied content rather than ask you to paste it again.'),studyCard('question','Section '+(index+1)+' of '+doc.parts.length,initial.state.question)];
  return initial;
 }
@@ -410,7 +407,7 @@ export function studySystemPrompt(){
  return 'You are an adaptive tutor. Start with one specific question, not a plan. Answer requests for explanations or summaries immediately. Never force an answer. Example with no reference: learner says plants get food from soil. Output {"feedback":"Roots do absorb minerals, but plants make their own sugars.","explanation":"Photosynthesis uses light energy to make sugars.","question":"What provides the energy for photosynthesis?","quote":""}. Adapt to the actual topic and learner; do not reuse this example. Use supplied reference evidence when present. Do not invent evidence or grades. Return only the requested JSON.';
 }
 export function validStudyState(s){
- return !!s&&typeof s.active==='boolean'&&typeof s.topic==='string'&&s.topic.length<=240&&typeof s.question==='string'&&s.question.length<=350&&Number.isInteger(s.turn)&&s.turn>=0&&s.turn<=999&&typeof s.reference==='string'&&s.reference.length<=900&&typeof s.label==='string'&&s.label.length<=300&&['requiresReference','legal','firstArgument'].every(k=>s[k]===undefined||typeof s[k]==='boolean');
+ return !!s&&typeof s.active==='boolean'&&typeof s.topic==='string'&&s.topic.length<=240&&typeof s.question==='string'&&s.question.length<=350&&Number.isInteger(s.turn)&&s.turn>=0&&s.turn<=999&&typeof s.reference==='string'&&s.reference.length<=900&&typeof s.label==='string'&&s.label.length<=300&&(s.documentIndex===undefined||(Number.isInteger(s.documentIndex)&&s.documentIndex>=0&&Number.isInteger(s.documentTotal)&&s.documentTotal>s.documentIndex&&s.documentTotal<=1000&&typeof s.documentTitle==='string'&&s.documentTitle.length<=180))&&['requiresReference','legal','firstArgument'].every(k=>s[k]===undefined||typeof s[k]==='boolean');
 }
 const studyCard=(tone,title,text)=>({type:'study',tone,title,text});
 export function studyStart(topic='',reference='',label='',options={}){
