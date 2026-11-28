@@ -182,3 +182,18 @@ export function briefText(brief, findings = []) {
   );
   return lines.join('\n');
 }
+
+// Deterministic routing; model output never authorizes a tool call.
+export function selectChatTools(prompt, hasAttachment=false) {
+  const text=String(prompt).trim();
+  const note=text.match(/^(?:please\s+)?(?:remember(?: that)?|save (?:a |this )?note(?: that)?|make a note that)\s+(.+)$/is);
+  if(note && note[1].length<=4000)return {kind:'memory',value:note[1].trim()};
+  const url=/https?:\/\/[^\s<>]+/i.test(text);
+  const web=/\b(?:search (?:the )?(?:web|internet|online)|look up|browse|find (?:online|sources|research|recent|current)|research|latest|up.to.date|current (?:news|price|prices|information|events))\b/i.test(text);
+  const noWeb=/\b(?:do not|don't|never|without)\s+(?:search|browse|use the web|research online|look up)\b/i.test(text);
+  const artifact=/^(?:please\s+)?(?:create|make|draft|write|generate|prepare)\s+(?:me\s+)?(?:an?\s+|the\s+)?(?:editable (?:document|page)|report|document|memo|essay|letter|study guide|presentation|powerpoint|word document|spreadsheet|excel workbook)\b/i.test(text);
+  const unsupported=/^(?:please\s+)?(?:run|execute|test)\s+(?:this |the |my )?(?:code|script|program|tests)|^(?:please\s+)?(?:edit|modify|push|commit|fix|update)\s+(?:my |the |this )?(?:github|repository|repo)\b/i.test(text);
+  if(unsupported)return {kind:'unsupported'};
+  if(url && !noWeb)return {kind:'url'};
+  return {kind:'chat',research:web&&!noWeb,attachment:Boolean(hasAttachment),artifact};
+}
