@@ -22,7 +22,7 @@ def locate(source, name):
     if len(matches) != 1 or not isinstance(matches[0], ast.FunctionDef) or matches[0].decorator_list:
         raise ValueError("Choose one unique, undecorated top-level Python function.")
     node = matches[0]
-    lines = source.splitlines(keepends=True)
+    lines = [line + "\n" for line in source[:-1].split("\n")]
     snippet = "".join(lines[node.lineno-1:node.end_lineno])
     if len(snippet) > 5000:
         raise ValueError("Function exceeds the supported test size.")
@@ -51,7 +51,7 @@ def repair_step(payload):
     other, replacement_lines, replacement = locate(candidate, name)
     if other.lineno != 1 or other.end_lineno != len(replacement_lines) or replacement != candidate:
         raise ValueError("Return only the replacement function.")
-    if ast.dump(node.args) != ast.dump(other.args) or ast.dump(node.returns) != ast.dump(other.returns):
+    if ast.dump(node.args) != ast.dump(other.args) or node.returns is not None or other.returns is not None:
         raise ValueError("The original function signature must be preserved.")
     tested = run_cases({"source": candidate, "cases": cases})
     result = {"baseline": baseline, "candidate_tests": tested, "eligible": False}
