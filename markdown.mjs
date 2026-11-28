@@ -151,7 +151,37 @@ function renderCodeBlock(parent,part,index) {
   pre.append(code);wrap.append(pre);parent.append(wrap);
 }
 
-export function renderMarkdown(parent, text) {
+export function citationParts(text, ids) {
+  const known=new Set(ids), parts=[];
+  let at=0;
+  for(const match of text.matchAll(/\[(\d{1,3})\](?!\()/g)){
+    if(match.index>at)parts.push({text:text.slice(at,match.index)});
+    const id=Number(match[1]);
+    parts.push({text:match[0],id,known:known.has(id)&&String(id)===match[1]});
+    at=match.index+match[0].length;
+  }
+  if(at<text.length)parts.push({text:text.slice(at)});
+  return parts;
+}
+
+export function appendCitationText(parent, text, citations) {
+  const d=parent.ownerDocument;
+  if(!citations){parent.append(d.createTextNode(text));return;}
+  for(const part of citationParts(text,[...citations.sources.keys()])){
+    if(part.id===undefined){parent.append(d.createTextNode(part.text));continue;}
+    if(!part.known){
+      const unknown=d.createElement('span');unknown.className='citation-unknown';unknown.textContent=part.text;unknown.title='No retrieved source matches this reference';parent.append(unknown);continue;
+    }
+    const source=citations.sources.get(part.id);
+    const button=d.createElement('button');button.type='button';button.className='citation-inline';
+    button.textContent=part.text;button.title=source.title;
+    button.setAttribute('aria-label','Inspect source '+part.id+': '+source.title);
+    button.onclick=()=>citations.open(part.id,button);
+    parent.append(button);
+  }
+}
+
+export function renderMarkdown(parent, text, citations) {
   const d = parent.ownerDocument;
   let list, codeIndex = 0;
   for (const part of markdownParts(text, true)) {
@@ -207,9 +237,10 @@ export function renderMarkdown(parent, text) {
             : null;
       if (tag) {
         const child = d.createElement(tag);
-        child.textContent = tag === 'strong' ? segment.slice(2, -2) : segment.slice(1, -1);
+        if(tag==='strong')appendCitationText(child,segment.slice(2,-2),citations);
+        else child.textContent=segment.slice(1,-1);
         n.append(child);
-      } else n.append(d.createTextNode(segment));
+      } else appendCitationText(n,segment,citations);
     }
   }
 }
