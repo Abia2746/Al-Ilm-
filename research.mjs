@@ -195,6 +195,7 @@ export function selectChatTools(prompt, hasAttachment=false) {
   const artifact=/^(?:please\s+)?(?:create|make|draft|write|generate|prepare)\s+(?:me\s+)?(?:an?\s+|the\s+)?(?:editable (?:document|page)|report|document|memo|essay|letter|study guide|presentation|powerpoint|word document|spreadsheet|excel workbook)\b/i.test(text);
   const unsupported=/^(?:please\s+)?(?:run|execute|test)\s+(?:this |the |my )?(?:code|script|program|tests)|^(?:please\s+)?(?:edit|modify|push|commit|fix|update)\s+(?:my |the |this )?(?:github|repository|repo)\b/i.test(text);
   if(unsupported)return {kind:'unsupported'};
+  if(!noWeb && deepResearchIntent(text))return {kind:'deep',artifact:true};
   if(url && !noWeb)return {kind:'url'};
   return {kind:'chat',research:web&&!noWeb,attachment:Boolean(hasAttachment),artifact};
 }
@@ -268,4 +269,54 @@ export function rankedWebsiteLinks(prompt, links, roots=[], sameOriginOnly=false
 }
 export function wantsWebsiteNavigation(prompt) {
   return /\b(?:explore|navigate|browse|crawl|follow (?:the |relevant )?links|(?:all|multiple|other|related) (?:web)?pages|whole (?:site|website)|deep research|find (?:all |the )?(?:documents|files|pdfs|papers|resources))\b/i.test(prompt);
+}
+
+export function deepResearchIntent(prompt) {
+  return /\b(?:deep research|research (?:extensively|in depth|comprehensively)|(?:comprehensive|in.depth|multi.source) research|research report|compare (?:multiple |different )?sources|investigate (?:extensively|in depth))\b/i.test(prompt);
+}
+export function researchPlan(prompt) {
+  const topic=String(prompt).replace(/https?:\/\/[^\s<>]+/gi,' ').replace(/^(?:please\s+)?(?:conduct |do |perform |carry out )?(?:a |an )?(?:deep research|comprehensive research|in.depth research|research extensively|research in depth|research report|research)\s*(?:on|into|about|for)?\s*/i,'').replace(/\s+/g,' ').trim().slice(0,240);
+  if(!topic) return [];
+  return [...new Set([topic, topic+' evidence findings'].map(q=>q.slice(0,300)))];
+}
+// The plan is deterministic and bounded. Search and read are injected for tests.
+export async function runDeepResearch({queries, roots=[], search, read, rank, approveReads=async()=>false, signal, onStage=()=>{}}) {
+  const stop=()=>{if(signal?.aborted)throw new DOMException('Stopped','AbortError');};
+  const collected=new Map(), failures=[], searched=[], readURLs=[];
+  const put=(item)=>{
+    if(!item||!validSearchLink(item.url)||typeof item.quote!=='string'||!item.quote.trim())return;
+    const previous=collected.get(item.url);
+    if(!previous||item.fullText||(!previous.fullText&&(item.score||0)>(previous.score||0)))collected.set(item.url,item);
+  };
+  for(const query of queries.slice(0,2)){
+    stop();onStage('Searching: '+query);
+    try{
+      const brief=await search(query);
+      stop();searched.push(query);
+      for(const h of brief.hits.slice(0,8))put({...h,fullText:false});
+      for(const name of brief.failed||[])failures.push(name+' unavailable for '+query);
+    }catch(err){stop();failures.push('Search failed: '+query);}
+  }
+  const candidates=[...new Set([...roots,...[...collected.values()].sort((a,b)=>(b.score||0)-(a.score||0)).map(h=>h.url)])].filter(validSearchLink).slice(0,3);
+  if(read&&candidates.length&&await approveReads(candidates)){
+    for(const url of candidates){
+      stop();onStage('Reading: '+url);
+      try{
+        const page=await read(url);stop();
+        if(!validSearchLink(page.url)||typeof page.text!=='string'||!page.text.trim())throw Error('No readable text');
+        const found=rank(queries[0]||'', [{title:page.title,url:page.url,text:page.text}])[0];
+        const quote=found?.quote||page.text.slice(0,800);
+        if(page.url!==url)collected.delete(url);
+        put({url:page.url,title:page.title,quote,score:(found?.score||0)+2,provider:page.kind==='pdf'?'PDF text':'Website text',date:'',fullText:true,truncated:!!page.truncated});
+        readURLs.push(page.url);
+      }catch(err){stop();failures.push('Page unavailable: '+url);}
+    }
+  }
+  stop();
+  // Prefer different hostnames, while preserving the rank within each group.
+  const sorted=[...collected.values()].sort((a,b)=>Number(b.fullText)-Number(a.fullText)||(b.score||0)-(a.score||0));
+  const hosts=new Set(), first=[], rest=[];
+  for(const item of sorted){const host=new URL(item.url).hostname;if(hosts.has(host))rest.push(item);else{hosts.add(host);first.push(item);}}
+  const sources=[...first,...rest].slice(0,6).map((h,i)=>({id:i+1,title:String(h.title||h.url).slice(0,300),url:h.url,quote:h.quote.slice(0,800),provider:String(h.provider||'Search index').slice(0,60),date:String(h.date||'').slice(0,40),fullText:!!h.fullText,truncated:!!h.truncated}));
+  return {queries:searched,sources,failures:[...new Set(failures)].slice(0,20),readURLs};
 }
