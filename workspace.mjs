@@ -14,6 +14,7 @@ import {
   rankedWebsiteLinks,
   wantsWebsiteNavigation,
   researchPlan,
+  requestedArtifactFormat,
   runDeepResearch,
   aqaPaperPairs,
   verifyDOI,
@@ -360,6 +361,29 @@ function blockText(blocks) {
     .join('\n\n');
 }
 // Citation targets come from the actual tool result, never from model-generated URLs.
+function documentBody(blocks) {
+  return blocks.map(b=>b.type==='heading'?'## '+b.text:b.type==='table'?[b.headers,...b.rows].map(row=>row.join(' | ')).join('\n'):b.type==='recall'?b.question+'\n'+b.answer:b.text||'').join('\n\n');
+}
+function tableCSV(blocks) {
+  const table=blocks.find(b=>b.type==='table'&&b.headers?.length&&b.rows?.length);
+  let rows;
+  if(table)rows=[table.headers,...table.rows];
+  else {
+    const lines=blockText(blocks).split(/\r?\n/).filter(l=>l.trim().startsWith('|')&&l.trim().endsWith('|'));
+    const cells=l=>l.trim().slice(1,-1).split('|').map(c=>c.trim());
+    rows=lines.filter(l=>!cells(l).every(c=>/^:?-{3,}:?$/.test(c))).map(cells);
+  }
+  if(!rows||rows.length<2||rows[0].length<2||rows.some(r=>r.length!==rows[0].length))throw Error('No rectangular data table found. Ask for a table or paste CSV into the editable page.');
+  return rows.map(r=>r.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(',')).join('\n');
+}
+async function downloadArtifact(kind,title,body) {
+  if(!['pdf','docx','pptx','xlsx'].includes(kind))throw Error('Unsupported export format.');
+  const response=await hostFetch('/api/office',{method:'POST',headers:{'Content-Type':'application/json','X-Al-Ilm':'workspace'},body:JSON.stringify({format:kind,title:title.slice(0,200),body})});
+  if(!response.ok){const details=await response.json().catch(()=>({}));throw Error(details.error||'File export failed.');}
+  const file=await response.blob();
+  if(file.type.includes('json')||file.size<8)throw Error('The host did not return a document.');
+  download((title.replace(/[^\p{L}\p{N} _-]/gu,'').trim().slice(0,100)||'document')+'.'+kind,file,file.type);
+}
 function researchBibliography(items) {
   return items?.length?'\n\nSources\n'+items.map((h,i)=>'['+(i+1)+'] '+h.title+'\n'+h.url).join('\n\n'):'';
 }
@@ -592,7 +616,21 @@ function chat() {
         show('Artifacts');
       });
       button(a, 'Copy response', () => navigator.clipboard.writeText(blockText(m.blocks)+researchBibliography(m.toolSources)));
-      if (m.artifactId && p.pages?.some(page=>page.id===m.artifactId)) button(a, 'Open generated page', () => { const index=p.pages.findIndex(page=>page.id===m.artifactId); if(index<0)throw Error('This page has been deleted.');p.pageIndex=index;save();show('Artifacts'); });
+      if (m.artifactId && p.pages?.some(page=>page.id===m.artifactId)) {
+        const page=p.pages.find(page=>page.id===m.artifactId);
+        const artifact=el(a,'div');artifact.className='chat-artifact';
+        el(artifact,'strong',page.title||'Generated document');
+        el(artifact,'small','Editable draft · review before downloading');
+        const format=choice(artifact,'Download format',['PDF','Word','PowerPoint','Excel']);
+        const kinds=['pdf','docx','pptx','xlsx'];
+        format.selectedIndex=Math.max(0,kinds.indexOf(page.format||'docx'));
+        button(artifact,'Download file',async()=>{
+          const kind=kinds[format.selectedIndex];
+          const body=kind==='xlsx'?(page.format==='xlsx'&&page.csvReady?page.body:tableCSV(m.blocks)):page.body;
+          await downloadArtifact(kind,page.title||'Generated document',body);
+        });
+        button(artifact,'Open generated page',()=>{const index=p.pages.findIndex(v=>v.id===m.artifactId);if(index<0)throw Error('This page has been deleted.');p.pageIndex=index;save();show('Artifacts');});
+      }
     } else {
       note(a, m.content);
       if(m.fileEvidence?.length){const files=el(a,'details');el(files,'summary','Attached documents · '+m.fileEvidence.length);for(const item of m.fileEvidence){el(files,'strong',item.name);el(files,'small',item.coverage+' · '+item.location);note(files,item.quote);}}
@@ -705,6 +743,7 @@ function chat() {
         if(!confirm('This message also requests another tool. Analyse your attached documents locally instead? For web research or other actions, send a separate request without the attachments.'))throw Error('No action taken. Your documents are still attached.');
         tools={kind:'chat',research:false,attachment:true,artifact:false};
       }
+      const artifactFormat=requestedArtifactFormat(prompt)||tools.format||'';
       const fileEvidence=uploads.files.map((file,i)=>({name:file.name,kind:file.kind,coverage:file.coverage,...documentPassages(file,prompt,evidence,700),id:i+1}));
       const memoryHits = historicalContext(p, prompt, prior.selectedIndex > 0);
       const allowPersonal=usePersonal.selectedIndex===0 && data.personalMemory.enabled;
@@ -951,10 +990,13 @@ function chat() {
           },
           { role: 'assistant', model, blocks, ...(personalHits.length && !modelBlocks?{personalMemoryIds:personalHits.map(h=>h.id)}:{}), ...(toolSources.length ? {toolSources} : {}), ...(discoveredPairs.length ? {paperPairs:discoveredPairs} : {}), ...(discoveredLinks.length ? {websiteLinks:discoveredLinks} : {}) },
         );
-        if (tools.artifact && (!modelBlocks || tools.kind === 'deep')) {
+        if ((tools.artifact || artifactFormat) && (!modelBlocks || tools.kind==='deep' || fileEvidence.length || toolSources.length)) {
           const id=crypto.randomUUID();
           const bibliography=researchBibliography(toolSources);
-          (p.pages ??= []).push({id,title:prompt.slice(0,200),body:blockText(blocks)+bibliography,history:[]});
+          let body=documentBody(blocks)+bibliography,csvReady=false;
+          if(artifactFormat==='xlsx'){try{body=tableCSV(blocks);csvReady=true;}catch{}}
+          const heading=blocks.find(b=>b.type==='heading')?.text;
+          (p.pages ??= []).push({id,title:(heading||prompt).slice(0,200),body,format:artifactFormat||'docx',csvReady,history:[]});
           p.pageIndex=p.pages.length-1;
           p.chat.at(-1).artifactId=id;
         }
@@ -1845,25 +1887,11 @@ function artifacts() {
     'Word document (.docx)',
     'PowerPoint slides (.pptx)',
     'Excel workbook from CSV (.xlsx)',
+    'PDF report (.pdf)',
   ]);
-  button(panel, 'Download Office file', async () => {
-    const kind = ['docx', 'pptx', 'xlsx'][format.selectedIndex];
-    const response = await hostFetch('/api/office', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Al-Ilm': 'workspace' },
-      body: JSON.stringify({ format: kind, title: needed(title), body: needed(body) }),
-    });
-    if (!response.ok) {
-      const details = await response.json().catch(() => ({}));
-      throw Error(details.error || 'Office export requires the personal host.');
-    }
-    const file = await response.blob();
-    download(
-      (title.value.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'document') + '.' + kind,
-      file,
-      file.type,
-    );
-  });
+  const formats=['docx','pptx','xlsx','pdf'];
+  format.selectedIndex=Math.max(0,formats.indexOf(page.format||'docx'));
+  button(panel,'Download Office file',async()=>downloadArtifact(formats[format.selectedIndex],needed(title),needed(body)));
   button(panel, 'Build recall app', () => {
     if (!p.cards.length) throw Error('Create a recall card in this project first.');
     const doc = document.implementation.createHTMLDocument(p.name + ' · Recall');
