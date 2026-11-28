@@ -592,3 +592,9 @@ body:has(.welcome):not(.using-tool) .welcome {
 .attachment-item p { max-height:12rem; overflow:auto; white-space:pre-wrap; }
 
 .attachment-image { display:block; max-width:100%; max-height:180px; width:auto; height:auto; object-fit:contain; border-radius:8px; margin:.5rem 0; }
+
+
+.chat-artifact { margin:1rem 0; padding:.85rem; border:1px solid var(--line); border-radius:12px; background:var(--soft); }
+.chat-artifact strong,.chat-artifact small { display:block; overflow-wrap:anywhere; }
+.chat-artifact small { color:var(--mute); margin:.3rem 0 .65rem; }
+.chat-artifact select { max-width:100%; }
