@@ -1070,7 +1070,7 @@ function chat() {
       if(m.activity?.length)activityView(a,m.activity);
       renderBlocks(a, m.blocks,citations);
       interactiveTables(a);
-      if(messageIndex===p.chat.length-1&&validStudyState(m.studyState)&&m.studyState.active){
+      if(messageIndex===p.chat.length-1&&validStudyState(m.studyState)&&m.studyState.active&&m.studyState.topic&&(!m.studyState.requiresReference||m.studyState.reference)){
         const actions=el(a,'div');actions.className='study-actions';
         button(actions,'Record answer',()=>voiceButton.click());
         for(const label of ['Hint','Next question','Summarise this','Generate questions','End study session'])button(actions,label,()=>{if(busy||!q.isConnected)return;if(q.value.trim()){status.textContent='Send or clear your current draft first.';return;}q.value=label;q.dispatchEvent(new Event('input'));send.click();});
@@ -1366,6 +1366,7 @@ function chat() {
       const priorStudySource=[...p.chat].reverse().find(m=>m.role==='user'&&(m.excerpt||m.fileEvidence?.length));
       const referenceFile=(fileEvidence.length?fileEvidence:priorStudySource?.fileEvidence||[]).find(h=>h.matched&&h.quote?.trim())||(fileEvidence.length?fileEvidence:priorStudySource?.fileEvidence||[]).find(h=>h.quote?.trim());
       const currentReference=excerpt||referenceFile?.quote||priorStudySource?.excerpt||'';
+      const firstStudyReference=pastedReference.slice(0,900)||uploads.files.find(f=>typeof f.text==='string'&&f.text.trim()&&!['png','jpg','jpeg','webp'].includes(f.kind))?.text.slice(0,900)||'';
       const referenceLabel=excerpt?'Pasted reference · selected passage':referenceFile?referenceFile.name+' · '+referenceFile.location+' · selected passage':priorStudySource?.excerpt?'Earlier pasted reference · selected passage':'';
       let settings = [
         p.assistant,
@@ -1416,11 +1417,15 @@ function chat() {
           model='Al-ʿIlm · adaptive study';
           const action=studyAction.action;
           let outcome;
-          if(action==='start'||action==='topic'){
-            const topic=action==='topic'?prompt.slice(0,240):studyAction.topic;
-            const useReference=!!(excerpt||fileEvidence.length)||!topic||/^(?:this|it|the notes|the material|my notes)$/i.test(topic);
-            outcome=studyStart(topic,useReference?currentReference:'',useReference?referenceLabel:'');
-            if(useReference&&currentReference&&/^(?:this|it|the notes|the material|my notes)$/i.test(topic))outcome=studyStart('',currentReference,referenceLabel);
+          if(action==='start'||action==='topic'||action==='reference'){
+            const opts=action==='reference'?previousStudy:studyAction;
+            const topic=action==='reference'?previousStudy.topic:action==='topic'?prompt.slice(0,240):studyAction.topic;
+            const useReference=!!(excerpt||fileEvidence.length)||opts.requiresReference||!topic||/^(?:this|it|the notes|the material|my notes)$/i.test(topic);
+            // For a request to begin with argument one, use the opening of the actual newly supplied document, not keyword-ranked fragments.
+            const selected=opts.firstArgument&&firstStudyReference?firstStudyReference:currentReference;
+            const label=opts.firstArgument&&firstStudyReference?(pastedReference?'Pasted master sheet · opening excerpt':uploads.files.find(f=>typeof f.text==='string'&&f.text.trim())?.name+' · opening excerpt'):referenceLabel;
+            const resolvedTopic=/^(?:this|it|the notes|the material|my notes)$/i.test(topic)?'':topic;
+            outcome=studyStart(resolvedTopic,useReference?selected:'',useReference?label:'',opts);
           }else{
             const state=previousStudy?.active?previousStudy:studyStart('',currentReference,referenceLabel).state;
             if(action==='end')outcome=studyFallback(action,state,prompt);
