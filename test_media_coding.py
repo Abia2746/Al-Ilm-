@@ -37,3 +37,22 @@ class MediaCoding(unittest.TestCase):
             self.assertIn('+after',result);self.assertEqual(f.read_text(),'before\n')
             git(d,'remote','set-url','origin','https://example.org/unrelated')
             with self.assertRaises(ValueError):propose(d,'README.md','update')
+
+class PublishPatch(unittest.TestCase):
+    def test_draft_pr_workflow(self):
+        from publish_patch import publish
+        with tempfile.TemporaryDirectory() as d:
+            git(d,'init','-q');git(d,'remote','add','origin','https://github.com/Abia2746/Al-Ilm-.git')
+            (Path(d)/'app.mjs').write_text('export const x=1;\n')
+            git(d,'add','app.mjs');git(d,'-c','user.name=Test','-c','user.email=test@example.invalid','commit','-qm','initial')
+            head=git(d,'rev-parse','HEAD').strip();calls=[]
+            def api(route,payload=None):
+                calls.append((route,payload))
+                if route=='git/ref/heads/main':return {'object':{'sha':head}}
+                if route=='pulls':return {'html_url':'fixture'}
+                return {}
+            patch='--- a/app.mjs\n+++ b/app.mjs\n@@ -1 +1 @@\n-export const x=1;\n+export const x=2;\n'
+            self.assertEqual(publish(d,'app.mjs',patch,api),'fixture');self.assertTrue(calls[-1][1]['draft'])
+            calls.clear()
+            with self.assertRaises(subprocess.CalledProcessError):publish(d,'app.mjs',patch.replace('x=2','x=('),api)
+            self.assertEqual(len(calls),1)

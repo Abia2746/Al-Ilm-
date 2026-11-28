@@ -126,6 +126,31 @@ function tasks(){
       const escape=s=>s.replace(/\\/g,'\\\\').replace(/\r?\n/g,'\\n').replace(/[,;]/g,c=>'\\'+c);
       download('al-ilm-task.ics',['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Al-Ilm//Workspace//EN','BEGIN:VEVENT','UID:'+t.id+'@al-ilm.local','DTSTAMP:'+stamp(Date.now()),'DTSTART:'+stamp(t.time),'SUMMARY:'+escape(t.name),'BEGIN:VALARM','TRIGGER:PT0M','ACTION:DISPLAY','DESCRIPTION:Task due','END:VALARM','END:VEVENT','END:VCALENDAR'].join('\r\n')+'\r\n','text/calendar')});
   }
+  const section=box();el(section,'h2','Scheduled study assistant');
+  el(section,'small','Saves a copy of these project notes on the personal host until the job runs. The host must be running. Review the generated cards before adding them.');
+  const due=input(section,'Generate cards at','datetime-local');
+  button(section,'Schedule from project notes',async()=>{
+    if(!p.notes.length)throw Error('Save a project note first.');
+    const time=new Date(needed(due)).getTime()/1000;
+    const out=await api('jobs/submit',JSON.stringify({notes:p.notes.join('\n'),due:time}),'application/json');
+    (p.jobs??=[]).push({ticket:out.ticket,time});save();if(p===project()&&active==='Tasks')show(active);
+  });
+  for(const job of p.jobs||[]){
+    const b=box(section);el(b,'strong',new Date(job.time*1000).toLocaleString());
+    const results=el(b,'div');
+    button(b,'Check results',async()=>{
+      const out=await api('jobs/status',JSON.stringify({ticket:job.ticket}),'application/json');results.replaceChildren();note(results,out.state);
+      if(out.state==='failed')note(results,out.result);
+      if(out.state==='ready' && !job.imported){
+        for(const card of out.result){el(results,'strong',card.q);note(results,card.a)}
+        button(results,'Add these cards',()=>{if(job.imported)return;job.imported=true;p.cards.push(...out.result.map(c=>({...c,known:0,missed:0})));save();show(active)})
+      }
+    });
+    button(b,'Remove host job',async()=>{
+      await api('jobs/remove',JSON.stringify({ticket:job.ticket}),'application/json');
+      p.jobs=p.jobs.filter(j=>j!==job);save();if(p===project()&&active==='Tasks')show(active);
+    });
+  }
 }
 function remind(){const due=project().tasks.filter(t=>!t.done&&!t.alerted&&t.time<=Date.now());if(due.length){status.textContent='Due now · '+due.map(t=>t.name).join(', ');due.forEach(t=>t.alerted=true);save()}}
 function dataLab(){
@@ -151,6 +176,31 @@ function artifacts(){
     download('recall-app.html','<!doctype html>'+doc.documentElement.outerHTML,'text/html');
   });
 }
+let leaveView=()=>{};
+function voice(){
+  const p=project(),output=input(panel,'Transcript or text to read');
+  const player=el(panel,'audio');player.controls=true;player.hidden=true;
+  let recorder,stream,url,blob,disposed=false,timer;
+  function release(){clearTimeout(timer);stream?.getTracks().forEach(t=>t.stop())}
+  leaveView=()=>{disposed=true;if(recorder?.state==='recording')recorder.stop();release();if(url)URL.revokeObjectURL(url)};
+  const record=button(panel,'Record',async()=>{
+    if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder)throw Error('Recording needs a supported browser on HTTPS or localhost.');
+    stream=await navigator.mediaDevices.getUserMedia({audio:true});if(disposed){release();return}
+    try{
+      recorder=new MediaRecorder(stream);const chunks=[];
+      recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+      recorder.onstop=()=>{release();if(disposed)return;blob=new Blob(chunks,{type:recorder.mimeType});
+        if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(blob);player.src=url;player.hidden=false;
+        record.hidden=false;stop.hidden=true};
+      recorder.onerror=()=>{release();record.hidden=false;stop.hidden=true;status.textContent='Recording failed.'};
+      recorder.start();record.hidden=true;stop.hidden=false;timer=setTimeout(()=>{if(recorder.state==='recording')recorder.stop()},120000);
+    }catch(err){release();throw err}
+  },true);
+  const stop=button(panel,'Stop recording',()=>{if(recorder?.state==='recording')recorder.stop()});stop.hidden=true;
+  button(panel,'Transcribe on personal host',async()=>{if(!blob)throw Error('Record a clip first.');output.value=(await api('dictate',blob,blob.type)).text});
+  button(panel,'Read aloud',()=>readAloud(needed(output)));button(panel,'Stop speech',()=>window.speechSynthesis?.cancel());
+  button(panel,'Save transcript as note',()=>{p.notes.push(needed(output));save()});
+}
 function images(){
   const p=project(),upload=input(panel,'Image on this device','file');upload.accept='image/png,image/jpeg,image/webp';
   const preview=el(panel,'img');preview.alt='Selected image';preview.hidden=true;
@@ -169,6 +219,12 @@ function images(){
     const out=await api('vision',JSON.stringify({image,messages}),'application/json');
     if(epoch!==version)return;turns=[...messages,{role:'assistant',content:out.text}];note(history,prompt);el(history,'strong',out.model);note(history,out.text);query.value='';
   });
+  const prompt=input(panel,'Image generation prompt');
+  button(panel,'Generate on personal host',async()=>{
+    const result=await api('image',JSON.stringify({prompt:needed(prompt)}),'application/json');
+    const img=el(panel,'img');img.alt=prompt.value;img.src='data:image/png;base64,'+result.image;
+    const a=el(panel,'a','Download generated image');a.href=img.src;a.download='al-ilm-image.png';
+  });
 }
 function settings(){
   const p=project(),f=input(panel,'Assistant instructions for this project','textarea',p.assistant);
@@ -178,8 +234,8 @@ function settings(){
     localStorage.removeItem(key);localStorage.removeItem('alilm-v1');data={selected:0,projects:[fresh('Personal')]};save();projects();show('Chat')
   }});
 }
-const pages={'Chat':chat,'Past papers':papers,'Source research':research,'Active recall':study,'Notebook':notebook,'Tasks':tasks,'Data analysis':dataLab,'Images':images,'Artifacts':artifacts,'Settings':settings};
-function show(name){active=name;panel.replaceChildren();status.textContent='';$('title').textContent=name;
+const pages={'Chat':chat,'Past papers':papers,'Source research':research,'Active recall':study,'Notebook':notebook,'Tasks':tasks,'Data analysis':dataLab,'Voice':voice,'Images':images,'Artifacts':artifacts,'Settings':settings};
+function show(name){leaveView();leaveView=()=>{};active=name;panel.replaceChildren();status.textContent='';$('title').textContent=name;
   document.querySelectorAll('nav button').forEach(n=>n.setAttribute('aria-current',n.textContent===name?'page':'false'));pages[name]();remind()}
 function projects(){const select=$('project');select.replaceChildren();data.projects.forEach((p,i)=>{el(select,'option',p.name).value=i});select.value=data.selected}
 $('project').onchange=e=>{data.selected=Number(e.target.value);save();show(active)};
