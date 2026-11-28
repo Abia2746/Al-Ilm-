@@ -49,8 +49,8 @@ The comparison uses OpenAI's public [plan details](https://chatgpt.com/pricing/)
 
 ## Streamlit delivery
 
-The Streamlit entry point serves the workspace through a custom component. Real Chromium and Linux WebKit sessions opened it, loaded a GGUF, generated a chat answer, downloaded a Word document and restored a saved page after reload. Community Cloud publication and physical iPad acceptance are pending.
+The Streamlit entry point serves the workspace through a custom component. Real Chromium and Linux WebKit sessions opened it, loaded a GGUF, generated a chat answer, downloaded a Word document and restored a saved page after reload. The public Community Cloud app was subsequently verified with the conversation-first interface. Physical iPad acceptance is pending.
 
 ### Conversation-first interface
 
-The Streamlit workspace opens on one composer. History, project switching, model setup and the tool picker open on demand. Work results can enter the current thread and indexed paper questions can be brought into the draft. The acceptance criteria are in [the design brief](DESIGN_BRIEF.md). Physical iPad and hosted rollout verification remain open.
+The Streamlit workspace opens on one composer. History, project switching, model setup and the tool picker open on demand. Work results can enter the current thread and indexed paper questions can be brought into the draft. The acceptance criteria are in [the design brief](DESIGN_BRIEF.md). The public app served the versioned interface on 28 November 2026. Opening and closing the composer tool picker was verified on the public URL. Four Streamlit integration tests passed in both Chromium and Linux WebKit, including a real device-model reply and Word download. The workspace suite passed 25 checks in Chromium and 24 in WebKit, with its synthetic camera-frame test skipped in WebKit. Physical iPad acceptance remains open.
