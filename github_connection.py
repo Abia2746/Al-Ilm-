@@ -22,7 +22,7 @@ def github_request(path, token=None, method="GET", payload=None, oauth=False):
         data = urlencode(payload or {}).encode()
         headers = {"Accept":"application/json","Content-Type":"application/x-www-form-urlencoded"}
     else:
-        if path != "/user" and not path.startswith("/repos/"):
+        if path != "/user" and not path.startswith("/repos/") and not re.fullmatch(r"/user/installations(?:/[1-9][0-9]*/repositories)?\?per_page=100&page=[1-9][0-9]*",path):
             raise ValueError("Unsupported GitHub endpoint.")
         url = "https://api.github.com" + path
         data = json.dumps(payload).encode() if payload is not None else None
@@ -101,8 +101,13 @@ def connection_action(session, payload, call=github_request, now=time.time):
     token=state.get("token")
     if not token:
         raise ValueError("Connect and authorize your GitHub account first.")
+    if action=="repositories":
+        return repository_choices(token,call)
     if action=="select":
         repo=repository_name(payload.get("repo"))
+        available=repository_choices(token,call)["repositories"]
+        if not any(item["name"].lower()==repo.lower() for item in available):
+            raise ValueError("Choose a repository from your authorized installations.")
         info=call("/repos/"+repo,token=token)
         if info.get("private") or info.get("visibility") not in (None,"public"):
             raise ValueError("This release supports public repositories only.")
@@ -175,3 +180,47 @@ def connection_action(session, payload, call=github_request, now=time.time):
         except ValueError:
             return {"published":True,"commit":commit,"branch":branch,"url":"https://github.com/"+plan["repo"]+"/tree/"+branch,"warning":"Commit confirmed; draft pull request not confirmed. Open the branch in GitHub."}
     raise ValueError("Unsupported connection action.")
+
+
+def repository_choices(token,call=github_request):
+    """Only list repos actually granted to this GitHub App user, never public search results."""
+    choices={}
+    limited=False
+    for page in range(1,3):
+        out=call("/user/installations?per_page=100&page="+str(page),token=token)
+        installs=out.get("installations",[])
+        if not isinstance(installs,list):
+            raise ValueError("GitHub returned an invalid installation list.")
+        for installation in installs[:20]:
+            iid=installation.get("id")
+            permissions=installation.get("permissions",{})
+            if type(iid) is not int or iid<1 or installation.get("suspended_at") or permissions.get("contents")!="write" or permissions.get("pull_requests")!="write":
+                continue
+            for rp in range(1,4):
+                data=call("/user/installations/"+str(iid)+"/repositories?per_page=100&page="+str(rp),token=token)
+                repos=data.get("repositories",[])
+                if not isinstance(repos,list):
+                    raise ValueError("GitHub returned an invalid repository list.")
+                for item in repos:
+                    name=item.get("full_name")
+                    try:
+                        repository_name(name)
+                    except ValueError:
+                        continue
+                    if item.get("private") or item.get("archived") or item.get("disabled") or not item.get("permissions",{}).get("push"):
+                        continue
+                    choices[name.lower()]={"name":name,"installation":iid}
+                if len(repos)<100:
+                    break
+                if rp==3:
+                    limited=True
+            if len(choices)>=300:
+                limited=True
+                break
+        if len(installs)>20:
+            limited=True
+        if len(installs)<100 or limited:
+            break
+        if page==2:
+            limited=True
+    return {"repositories":sorted(choices.values(),key=lambda v:v["name"].lower())[:300],"limited":limited or len(choices)>300}
