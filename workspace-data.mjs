@@ -254,3 +254,40 @@ export function restoreProjects(raw, validateBlocks) {
   }
   return imported.projects;
 }
+
+// Device-local, explicit opt-in memory. Automatic suggestions are limited to
+// low-risk assistant preferences, not personal profiles or inferred traits.
+export function personalMemory(raw) {
+  const items=Array.isArray(raw?.items)?raw.items.filter(x=>x&&typeof x.id==='string'&&typeof x.text==='string'&&x.text.length<=500&&typeof x.key==='string'&&typeof x.updated==='number').slice(0,100):[];
+  return {enabled:raw?.enabled===true,auto:raw?.auto===true,items};
+}
+export function preferenceCandidate(text) {
+  const s=String(text).trim().replace(/[.!]$/,'');
+  if(s.length>160||s.includes('\n'))return null;
+  const m=s.match(/^(?:i (?:prefer|like|want)|please (?:always|usually)|from now on(?:,)? (?:please )?)\s+(?:you to |answers (?:that are |to be )?|responses (?:that are |to be )?)?(concise|brief|short|detailed|thorough|step.by.step|structured|bullet.point|plain.language|simple.language|formal|professional)(?: (?:answers|responses|explanations|formatting|language|tone))?$/i);
+  if(!m)return null;
+  const value=m[1].toLowerCase().replace(/[ -]/g,'-');
+  const key=/^(?:concise|brief|short|detailed|thorough)$/.test(value)?'answer-length':/^(?:formal|professional)$/.test(value)?'answer-tone':/language$/.test(value)?'answer-language':'answer-structure';
+  return {key,text:'Preferred response style: '+value+'.'};
+}
+export function memoryAllowed(text) {
+  const s=String(text).trim();
+  return !!s&&s.length<=500&&!/\b(?:password|passcode|api[ -]?key|secret|token|credit card|bank account|national insurance|passport number|home address|phone number|medical|diagnosis|religion|sexual orientation|self.harm)\b/i.test(s)&&!/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i.test(s);
+}
+export function upsertMemory(memory,entry,now=Date.now(),idFactory=()=>crypto.randomUUID()) {
+  const next=personalMemory(memory);
+  if(!next.enabled||!memoryAllowed(entry.text))throw Error('Enable memory and use a non-sensitive preference or project detail.');
+  const text=entry.text.trim(), key=entry.key||'manual:'+text.toLowerCase().replace(/\s+/g,' ');
+  const existing=next.items.find(x=>x.key===key||x.text.toLowerCase()===text.toLowerCase());
+  if(existing){existing.text=text;existing.updated=now;existing.key=key;}
+  else{if(next.items.length>=100)throw Error('Memory is full. Remove an entry before adding another.');next.items.push({id:idFactory(),key,text,updated:now});}
+  return next;
+}
+export function retrievePersonalMemory(memory,query,rank) {
+  const state=personalMemory(memory);
+  if(!state.enabled)return [];
+  const matches=rank(query,state.items.filter(x=>!x.key.startsWith('answer-')).map(x=>({title:x.id,text:x.text})));
+  const selected=matches.slice(0,2).map(h=>state.items.find(x=>x.id===h.title)).filter(Boolean);
+  const preferences=state.items.filter(x=>x.key.startsWith('answer-')).sort((a,b)=>b.updated-a.updated).slice(0,2);
+  return [...preferences,...selected].slice(0,3);
+}
