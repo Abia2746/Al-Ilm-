@@ -106,6 +106,7 @@ class WorkspaceBrowser(unittest.TestCase):
         with self.page.expect_download() as capture:
             self.click("Download analysis")
         import json
+
         result = json.loads(capture.value.path().read_text())
         self.assertEqual(result["profiles"][0]["median"], 3)
         self.assertEqual(result["profiles"][0]["q1"], 2)
@@ -166,6 +167,46 @@ class WorkspaceBrowser(unittest.TestCase):
         self.fill("Search source passages", "memory")
         self.click("Find evidence")
         self.page.get_by_text("Lecture · line 2", exact=True).wait_for()
+
+    def test_scholarly_source_saved_and_cited(self):
+        import json
+
+        self.click("Source research")
+        self.page.get_by_text("Find public sources").click()
+        self.page.route(
+            "https://api.crossref.org/works?*",
+            lambda route: route.fulfill(
+                content_type="application/json",
+                headers={"Access-Control-Allow-Origin": "*"},
+                body=json.dumps(
+                    {
+                        "message": {
+                            "items": [
+                                {
+                                    "DOI": "10.1234/example",
+                                    "title": ["Fixture study"],
+                                    "abstract": "<jats:p>Spacing separates retrieval attempts.</jats:p>",
+                                }
+                            ]
+                        }
+                    }
+                ),
+            ),
+        )
+        self.fill("Crossref search terms", "spacing")
+        self.click("Find scholarly abstracts")
+        self.click("Save abstract")
+        self.page.reload()
+        self.click("Source research")
+        self.fill("Search source passages", "retrieval")
+        self.click("Find evidence")
+        self.assertEqual(
+            self.page.get_by_role("link", name="Open cited source").get_attribute(
+                "href"
+            ),
+            "https://doi.org/10.1234/example",
+        )
+        self.page.get_by_text("Fixture study · line 1").wait_for()
 
     def test_responsive_width(self):
         for width in [390, 768, 1024]:

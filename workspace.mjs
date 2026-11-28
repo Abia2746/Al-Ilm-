@@ -2,7 +2,7 @@ import { restoreProjects } from './workspace-data.mjs';
 import { subjects, topics } from './topics.mjs';
 import { loadDevice, deviceChat, unloadDevice, deviceModel } from './device.mjs';
 import { buildApp } from './builder.mjs';
-import { searchWikipedia, verifyDOI } from './research.mjs';
+import { searchScholarly, searchWikipedia, verifyDOI } from './research.mjs';
 import { readingSession, inertDocument } from './computer.mjs';
 import {
   fresh,
@@ -502,7 +502,7 @@ async function citedAnalysis(kind, request, hits, target) {
     el(b, 'blockquote', f.quote);
     el(b, 'small', f.title + ' · line ' + f.line);
     if (f.url) {
-      const a = el(b, 'a', 'Open source revision');
+      const a = el(b, 'a', 'Open cited source');
       a.href = f.url;
       a.target = '_blank';
       a.rel = 'noreferrer';
@@ -676,7 +676,7 @@ function research() {
       note(b, h.quote);
       el(b, 'small', h.title + ' · line ' + h.line);
       if (h.url) {
-        const a = el(b, 'a', 'Open source revision');
+        const a = el(b, 'a', 'Open cited source');
         a.href = h.url;
         a.target = '_blank';
         a.rel = 'noreferrer';
@@ -691,32 +691,39 @@ function research() {
   });
   const online = el(panel, 'details');
   el(online, 'summary', 'Find public sources');
-  el(
-    online,
-    'small',
-    'Search sends the terms you enter below to English Wikipedia. Pick individual extracts to save.',
-  );
-  const terms = input(online, 'Wikipedia search terms', 'search'),
-    matches = el(online, 'div');
-  button(online, 'Search Wikipedia', async () => {
-    const items = await searchWikipedia(needed(terms));
-    matches.replaceChildren();
-    if (!items.length) note(matches, 'No extracts found.');
-    for (const src of items) {
-      const b = box(matches);
-      el(b, 'strong', src.title);
-      note(b, src.text);
-      const link = el(b, 'a', 'Read cited revision');
-      link.href = src.url;
-      link.target = '_blank';
-      link.rel = 'noreferrer';
-      button(b, 'Save extract', () => {
-        if (!p.sources.some((s) => s.url === src.url)) p.sources.push(src);
-        save();
-        if (p === project() && active === 'Source research') show(active);
-      });
-    }
-  });
+  for (const [provider, label, search, saveLabel] of [
+    ['Wikipedia', 'Search Wikipedia', searchWikipedia, 'Save extract'],
+    ['Crossref', 'Find scholarly abstracts', searchScholarly, 'Save abstract'],
+  ]) {
+    el(
+      online,
+      'small',
+      'This search sends the terms below to ' +
+        provider +
+        '. Choose individual results to save to this project.',
+    );
+    const terms = input(online, provider + ' search terms', 'search');
+    const matches = el(online, 'div');
+    button(online, label, async () => {
+      const sources = await search(needed(terms));
+      matches.replaceChildren();
+      if (!sources.length) note(matches, 'No results with source text.');
+      for (const src of sources) {
+        const card = box(matches);
+        el(card, 'strong', src.title);
+        note(card, src.text);
+        const link = el(card, 'a', 'Read cited source');
+        link.href = src.url;
+        link.rel = 'noreferrer';
+        link.target = '_blank';
+        button(card, saveLabel, () => {
+          if (!p.sources.some((s) => s.url === src.url)) p.sources.push(src);
+          save();
+          if (p === project() && active === 'Source research') show(active);
+        });
+      }
+    });
+  }
   const registry = el(panel, 'details');
   el(registry, 'summary', 'Verify a scholarly citation');
   const doi = input(registry, 'DOI to check with Crossref', 'text'),
@@ -748,7 +755,7 @@ function research() {
     el(d, 'summary', src.title);
     note(d, src.text);
     if (src.url) {
-      const link = el(d, 'a', 'Read cited revision');
+      const link = el(d, 'a', 'Read cited source');
       link.href = src.url;
       link.rel = 'noreferrer';
       link.target = '_blank';

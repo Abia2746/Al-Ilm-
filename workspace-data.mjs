@@ -120,7 +120,9 @@ export function restoreProjects(raw, validateBlocks) {
         (s) =>
           string(s.title) &&
           string(s.text) &&
-          (!s.url || /^https:\/\/en\.wikipedia\.org\/w\/index\.php\?oldid=\d+$/.test(s.url)),
+          (!s.url ||
+            /^https:\/\/en\.wikipedia\.org\/w\/index\.php\?oldid=\d+$/.test(s.url) ||
+            /^https:\/\/doi\.org\/10\.\d{4,9}\/[^\s?#\\]{1,660}$/i.test(s.url)),
       ),
     );
     requireValue(

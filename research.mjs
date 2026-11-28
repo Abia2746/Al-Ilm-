@@ -76,3 +76,56 @@ export async function verifyDOI(input, expectedTitle = '', request = fetch) {
     match: expectedTitle.trim() ? norm(title) === norm(expectedTitle) : null,
   };
 }
+
+function abstractText(value) {
+  if (typeof value !== 'string') return '';
+  // Crossref abstracts can contain JATS markup. Render the resulting string only as text.
+  return value
+    .slice(0, 100000)
+    .replace(/<\/(?:jats:)?(?:p|title|sec)>/gi, '\n')
+    .replace(/<[^>]{1,500}>/g, '')
+    .replace(/&(amp|lt|gt|apos|quot|nbsp|#\d+|#x[0-9a-f]+);/gi, (entity, code) => {
+      const named = { amp: '&', lt: '<', gt: '>', apos: "'", quot: '"', nbsp: ' ' };
+      if (code[0] !== '#') return named[code.toLowerCase()];
+      const n = code[1].toLowerCase() === 'x' ? parseInt(code.slice(2), 16) : Number(code.slice(1));
+      return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : entity;
+    })
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join('\n')
+    .slice(0, 32000);
+}
+export async function searchScholarly(query, request = fetch) {
+  if (typeof query !== 'string' || !query.trim() || query.length > 300)
+    throw Error('Enter a search of 1–300 characters.');
+  const params = new URLSearchParams({
+    'query.bibliographic': query.trim(),
+    filter: 'has-abstract:true',
+    rows: '4',
+    select: 'DOI,title,abstract,published',
+  });
+  const response = await request('https://api.crossref.org/works?' + params, {
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+    redirect: 'error',
+  });
+  if (!response.ok) throw Error('Crossref search is unavailable.');
+  const items = (await response.json()).message?.items;
+  if (!Array.isArray(items)) throw Error('Crossref returned an unreadable search response.');
+  const results = [];
+  for (const item of items.slice(0, 4)) {
+    if (typeof item?.DOI !== 'string' || !/^10\.\d{4,9}\/[^\s?#\\]{1,220}$/i.test(item.DOI))
+      continue;
+    const title = abstractText(item.title?.[0]),
+      text = abstractText(item.abstract);
+    if (!title || !text) continue;
+    results.push({
+      title,
+      text,
+      url: 'https://doi.org/' + item.DOI.split('/').map(encodeURIComponent).join('/'),
+      at: new Date().toISOString(),
+    });
+  }
+  return results;
+}

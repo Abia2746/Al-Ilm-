@@ -334,3 +334,37 @@ test('native math supports fractions, roots and both scripts, and declines unsup
   ])
     assert.equal(mathTree(invalid), null);
 });
+
+import { searchScholarly } from './research.mjs';
+test('scholarly discovery imports DOI-linked abstract text and round-trips in a backup', async () => {
+  let address;
+  const sources = await searchScholarly('retrieval', async (url, options) => {
+    address = url;
+    assert.equal(options.credentials, 'omit');
+    return {
+      ok: true,
+      json: async () => ({
+        message: {
+          items: [
+            {
+              DOI: '10.1234/abc',
+              title: ['Study'],
+              abstract: '<jats:p>Memory &amp; recall.</jats:p><jats:p>Second paragraph.</jats:p>',
+            },
+            { DOI: 'https://fake', title: ['Invalid'], abstract: 'Bad' },
+          ],
+        },
+      }),
+    };
+  });
+  assert.equal(new URL(address).searchParams.get('query.bibliographic'), 'retrieval');
+  assert.equal(sources.length, 1);
+  assert.equal(sources[0].text, 'Memory & recall.\nSecond paragraph.');
+  const p = fresh('Test');
+  p.sources = sources;
+  assert.equal(
+    restoreProjects(JSON.stringify({ projects: [p], selected: 0 }), validateResponse)[0].sources[0]
+      .url,
+    'https://doi.org/10.1234/abc',
+  );
+});
