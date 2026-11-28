@@ -67,7 +67,7 @@ window.alIlmCloud = {
   },
   async fetch(url, opts) {
     const path = url.slice('/api/'.length);
-    if (!['pdf', 'ocr', 'office', 'office/read'].includes(path))
+    if (!['pdf', 'ocr', 'image/inspect', 'office', 'office/read'].includes(path))
       return json(
         {
           error:
