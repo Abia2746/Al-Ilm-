@@ -549,7 +549,7 @@ function githubConnectPanel(parent,suggested='',onReady=null){
       }
       const select=el(picker,'select');select.setAttribute('aria-label','Authorized repository');
       for(const name of names){const option=el(select,'option',name);option.value=name;}
-      const initial=names.find(n=>n.toLowerCase()===(state.repo||suggested).toLowerCase());
+      const initial=names.find(n=>n.toLowerCase()===(onReady&&suggested?suggested:(state.repo||suggested)).toLowerCase());
       if(initial)select.value=initial;
       if(state.repo)note(picker,'Selected: '+state.repo);
       if(onReady&&suggested&&initial&&initial.toLowerCase()===suggested.toLowerCase()&&(!state.repo||state.repo.toLowerCase()!==initial.toLowerCase())){
@@ -774,7 +774,7 @@ function renderPreparedChange(parent,review,message){
     }catch(err){result.replaceChildren();note(result,err.message+' Check GitHub before retrying: an unconfirmed response may still have created a branch or commit.');status.textContent='Publication status needs verification';}
     finally{busy=false;if(review.published&&active==='Chat'&&project().chat.includes(message))chat();}
   },true);
-  button(card,'Discard review',()=>{card.replaceChildren();note(card,'Review discarded locally. No repository write performed. Send a new editing request to prepare another change.');});
+  button(card,'Discard review',()=>{pendingRepositoryReviews.delete(message);message.model='GitHub · edit attempt';message.blocks=[{type:'paragraph',text:'Review discarded. No repository write was made.'}];save();card.replaceChildren();note(card,'Review discarded. No repository write was made.');});
 }
 function repositoryEditPanel(parent,goal,knownRepo=null){
   const card=el(parent,'section');card.className='repository-edit-panel';
@@ -1051,7 +1051,7 @@ function chat() {
       interactiveTables(a);
       for(const report of m.dataReports||[])renderDataReport(a,report);
       if(['GitHub · code editing','GitHub · connection required','GitHub · edit attempt'].includes(m.model)&&window.alIlmCloud?.githubConnection){
-        const review=pendingRepositoryReviews.get(m), goal=p.chat[messageIndex-1]?.content||'';
+        const review=pendingRepositoryReviews.get(m), goal=m.retryGoal||p.chat[messageIndex-1]?.content||'';
         const resume=()=>{if(busy||p!==project()||!q.isConnected)return;if(q.value.trim()&&q.value.trim()!==goal){status.textContent='A different draft is already in the composer. Finish it before resuming.';return;}q.value=goal;q.dispatchEvent(new Event('input'));send.click();};
         if(review)renderPreparedChange(a,review,m);
         else if(m.model==='GitHub · connection required'&&messageIndex===p.chat.length-1){
@@ -1333,7 +1333,7 @@ function chat() {
       send.hidden=true;
       const activity=[];let activityPanel;
       const record=(text)=>{if(activity.length>=25)return;activity.push(String(text).slice(0,240));progress.hidden=true;if(!activityPanel)activityPanel=activityView(thread,activity,true);else activityPanel.draw();bottom();};
-      let model, discoveredPairs = [], discoveredLinks = [], dataReports=[], repository, preparedReview;
+      let model, discoveredPairs = [], discoveredLinks = [], dataReports=[], repository, preparedReview,retryGoal;
       busy = true;
       status.textContent = 'Waiting for local model…';
       try {
@@ -1366,6 +1366,7 @@ function chat() {
             if(abort.signal.aborted)throw new DOMException('Stopped','AbortError');
             if(!connection.connected||!connection.repo||(tools.repo&&connection.repo.toLowerCase()!==tools.repo.toLowerCase())){
               model='GitHub · connection required';
+              retryGoal=editGoal===prompt?prompt:'Edit my GitHub repository https://github.com/'+tools.repo+'\n'+editGoal;
               modelBlocks=[{type:'paragraph',text:'Connect GitHub to continue. I’ll resume this request after authorization and repository selection. No files have changed.'}];
             }else{
               status.textContent='Reading authorized repository…';
@@ -1774,7 +1775,7 @@ function chat() {
             ...(fileEvidence.length ? {fileEvidence} : {}),
             ...(memoryHits.length ? { memoryHits } : {}),
           },
-          { role: 'assistant', model, blocks, ...(activity.length?{activity}:{}), ...(personalHits.length && !modelBlocks?{personalMemoryIds:personalHits.map(h=>h.id)}:{}), ...(toolSources.length ? {toolSources} : {}), ...(dataReports.length?{dataReports}:{}), ...(repository?{repository}:{}), ...(discoveredPairs.length ? {paperPairs:discoveredPairs} : {}), ...(discoveredLinks.length ? {websiteLinks:discoveredLinks} : {}) },
+          { role: 'assistant', model, blocks, ...(retryGoal?{retryGoal}:{}), ...(activity.length?{activity}:{}), ...(personalHits.length && !modelBlocks?{personalMemoryIds:personalHits.map(h=>h.id)}:{}), ...(toolSources.length ? {toolSources} : {}), ...(dataReports.length?{dataReports}:{}), ...(repository?{repository}:{}), ...(discoveredPairs.length ? {paperPairs:discoveredPairs} : {}), ...(discoveredLinks.length ? {websiteLinks:discoveredLinks} : {}) },
         );
         if(preparedReview)pendingRepositoryReviews.set(p.chat.at(-1),preparedReview);
         if ((tools.artifact || artifactFormat) && (!modelBlocks || tools.kind==='deep' || fileEvidence.length || toolSources.length)) {
