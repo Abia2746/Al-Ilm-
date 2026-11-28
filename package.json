@@ -2,5 +2,9 @@
   "name": "al-ilm-workspace",
   "private": true,
   "type": "module",
-  "scripts": { "test": "node --test academic.test.mjs", "benchmark": "node benchmark.mjs" }
+  "scripts": {
+    "test": "node --test academic.test.mjs",
+    "benchmark": "node benchmark.mjs",
+    "prepare:device": "node prepare-device.mjs"
+  }
 }

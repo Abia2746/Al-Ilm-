@@ -1,105 +1,186 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {indexPaper,evidence,review,classify} from './academic.mjs';
-import {validateResponse} from './engine.mjs';
-test('extracts multi-line questions, joins unique subparts and preserves marks',()=>{
- const rows=indexPaper('01.1 Explain memory.\nUse evidence. [4 marks]\n01.2 Discuss childhood. [6 marks]','1.2 Credit examples\n01.1 Credit theory');
- assert.deepEqual(rows.map(q=>[q.topic,q.marks,q.scheme]),[['Memory',4,'Credit theory'],['Families and households',6,'Credit examples']]);
+import { indexPaper, evidence, review, classify } from './academic.mjs';
+import { validateResponse } from './engine.mjs';
+test('extracts multi-line questions, joins unique subparts and preserves marks', () => {
+  const rows = indexPaper(
+    '01.1 Explain memory.\nUse evidence. [4 marks]\n01.2 Discuss childhood. [6 marks]',
+    '1.2 Credit examples\n01.1 Credit theory',
+  );
+  assert.deepEqual(
+    rows.map((q) => [q.topic, q.marks, q.scheme]),
+    [
+      ['Memory', 4, 'Credit theory'],
+      ['Families and households', 6, 'Credit examples'],
+    ],
+  );
 });
-test('ambiguous or missing scheme entries stay unmatched',()=>{
- assert.equal(indexPaper('01 Explain.','01 A\n01 B')[0].scheme,null);
- assert.equal(indexPaper('01 Explain.','02 A')[0].scheme,null);
- assert.ok(indexPaper('1 A\n01 B','1 C').every(q=>q.scheme===null));
+test('ambiguous or missing scheme entries stay unmatched', () => {
+  assert.equal(indexPaper('01 Explain.', '01 A\n01 B')[0].scheme, null);
+  assert.equal(indexPaper('01 Explain.', '02 A')[0].scheme, null);
+  assert.ok(indexPaper('1 A\n01 B', '1 C').every((q) => q.scheme === null));
 });
-test('abstains on tied and unknown topics',()=>{
- assert.equal(classify('x y',{a:['x'],b:['y']}),'Review topic');
- assert.throws(()=>indexPaper('Title',''));
+test('abstains on tied and unknown topics', () => {
+  assert.equal(classify('x y', { a: ['x'], b: ['y'] }), 'Review topic');
+  assert.throws(() => indexPaper('Title', ''));
 });
-test('citation text and line trace to the source',()=>{
- const s={title:'Notes',text:'First line\nMemory needs rehearsal.'};
- assert.deepEqual(evidence('memory',[s]),[{title:'Notes',line:2,quote:s.text.split('\n')[1],score:1}]);
- assert.deepEqual(evidence('unrelated',[s]),[]);
+test('citation text and line trace to the source', () => {
+  const s = { title: 'Notes', text: 'First line\nMemory needs rehearsal.' };
+  assert.deepEqual(evidence('memory', [s]), [
+    { title: 'Notes', line: 2, quote: s.text.split('\n')[1], score: 1 },
+  ]);
+  assert.deepEqual(evidence('unrelated', [s]), []);
 });
-test('recall intervals incorporate failures',()=>{
- const c=review({known:0,missed:0},true,0);
- assert.equal(review(c,true,0).due,172800000);
- assert.equal(review(c,false,0).due,600000);
+test('recall intervals incorporate failures', () => {
+  const c = review({ known: 0, missed: 0 }, true, 0);
+  assert.equal(review(c, true, 0).due, 172800000);
+  assert.equal(review(c, false, 0).due, 600000);
 });
-test('rejects untrusted response shapes',()=>assert.throws(()=>validateResponse({blocks:[{type:'html',text:'unsafe'}]})));
-import {checkFindings} from './academic.mjs';
-import {summarizeCSV} from './analysis-worker.mjs';
-test('research requires exact quotations associated with the referenced source',()=>{
- const hits=[{quote:'First source text.',line:4,title:'Notes'}];
- const checked=checkFindings(JSON.stringify({findings:[{claim:'Interpretation',source:1,quote:'source text'}]}),hits);
- assert.equal(checked[0].line,4);
- for(const f of [{source:2,quote:'source text'},{source:1,quote:'invented'},{source:1,quote:''}])
-   assert.throws(()=>checkFindings(JSON.stringify({findings:[{claim:'Claim',...f}]}),hits));
+test('rejects untrusted response shapes', () =>
+  assert.throws(() => validateResponse({ blocks: [{ type: 'html', text: 'unsafe' }] })));
+import { checkFindings } from './academic.mjs';
+import { summarizeCSV } from './analysis-worker.mjs';
+test('research requires exact quotations associated with the referenced source', () => {
+  const hits = [{ quote: 'First source text.', line: 4, title: 'Notes' }];
+  const checked = checkFindings(
+    JSON.stringify({ findings: [{ claim: 'Interpretation', source: 1, quote: 'source text' }] }),
+    hits,
+  );
+  assert.equal(checked[0].line, 4);
+  for (const f of [
+    { source: 2, quote: 'source text' },
+    { source: 1, quote: 'invented' },
+    { source: 1, quote: '' },
+  ])
+    assert.throws(() =>
+      checkFindings(JSON.stringify({ findings: [{ claim: 'Claim', ...f }] }), hits),
+    );
 });
-test('CSV recognises quoted commas, escaped quotes, CRLF, missing values and numeric means',()=>{
- const result=summarizeCSV('Label,Score\r\n"a,""b""",3\r\nc,5\r\nd,\r\n');
- assert.deepEqual(result,[['Label','3','—','—','—'],['Score','2','3','5','4']]);
- assert.throws(()=>summarizeCSV('a,b\nx'));
- assert.throws(()=>summarizeCSV('a\n"unterminated'));
+test('CSV recognises quoted commas, escaped quotes, CRLF, missing values and numeric means', () => {
+  const result = summarizeCSV('Label,Score\r\n"a,""b""",3\r\nc,5\r\nd,\r\n');
+  assert.deepEqual(result, [
+    ['Label', '3', '—', '—', '—'],
+    ['Score', '2', '3', '5', '4'],
+  ]);
+  assert.throws(() => summarizeCSV('a,b\nx'));
+  assert.throws(() => summarizeCSV('a\n"unterminated'));
 });
-import {markdownParts} from './markdown.mjs';
-test('Markdown keeps code fences literal and separates lists and headings',()=>{
- assert.deepEqual(markdownParts('# Title\n- Item\n```html\n<b>x</b>\n```'),[
- {tag:'h3',text:'Title'},{tag:'li',text:'Item'},{tag:'pre',text:'<b>x</b>'}]);
+import { markdownParts } from './markdown.mjs';
+test('Markdown keeps code fences literal and separates lists and headings', () => {
+  assert.deepEqual(markdownParts('# Title\n- Item\n```html\n<b>x</b>\n```'), [
+    { tag: 'h3', text: 'Title' },
+    { tag: 'li', text: 'Item' },
+    { tag: 'pre', text: '<b>x</b>' },
+  ]);
 });
-import {fresh,loadWorkspace,storageKey,calendarEvent} from './workspace-data.mjs';
-const storage=items=>({getItem:key=>items[key]??null});
-test('legacy memory and review history survive upgrade, edit, switch and reload',()=>{
- const original={notes:['Keep'],cards:[{q:'Q',a:'A',known:4,missed:1}]};
- const w=loadWorkspace(storage({'alilm-v1':JSON.stringify(original)}));
- assert.equal(w.projects[0].cards[0].known,4);
- w.projects[0].notes[0]='Edited';w.projects.push(fresh('Second'));w.selected=1;
- const next=loadWorkspace(storage({[storageKey]:JSON.stringify(w)}));
- assert.deepEqual(next.projects[1].notes,[]);assert.deepEqual(next.projects[0].notes,['Edited']);
- next.projects[0].notes.splice(0,1);assert.deepEqual(loadWorkspace(storage({[storageKey]:JSON.stringify(next)})).projects[0].notes,[]);
+import { fresh, loadWorkspace, storageKey, calendarEvent } from './workspace-data.mjs';
+const storage = (items) => ({ getItem: (key) => items[key] ?? null });
+test('legacy memory and review history survive upgrade, edit, switch and reload', () => {
+  const original = { notes: ['Keep'], cards: [{ q: 'Q', a: 'A', known: 4, missed: 1 }] };
+  const w = loadWorkspace(storage({ 'alilm-v1': JSON.stringify(original) }));
+  assert.equal(w.projects[0].cards[0].known, 4);
+  w.projects[0].notes[0] = 'Edited';
+  w.projects.push(fresh('Second'));
+  w.selected = 1;
+  const next = loadWorkspace(storage({ [storageKey]: JSON.stringify(w) }));
+  assert.deepEqual(next.projects[1].notes, []);
+  assert.deepEqual(next.projects[0].notes, ['Edited']);
+  next.projects[0].notes.splice(0, 1);
+  assert.deepEqual(
+    loadWorkspace(storage({ [storageKey]: JSON.stringify(next) })).projects[0].notes,
+    [],
+  );
 });
-test('invalid project selection fails explicitly',()=>assert.throws(()=>loadWorkspace(storage({[storageKey]:'{"selected":9,"projects":[]}'}))));
-test('calendar export uses UTC, unique ID, alarm and escaped user text',()=>{
- const s=calendarEvent({id:'test',time:0,name:'Revise, then\nreview'},0);
- assert.ok(s.includes('DTSTART:19700101T000000Z\r\n'));
- assert.ok(s.includes('SUMMARY:Revise\\, then\\nreview\r\n'));assert.ok(s.includes('BEGIN:VALARM'));
+test('invalid project selection fails explicitly', () =>
+  assert.throws(() => loadWorkspace(storage({ [storageKey]: '{"selected":9,"projects":[]}' }))));
+test('calendar export uses UTC, unique ID, alarm and escaped user text', () => {
+  const s = calendarEvent({ id: 'test', time: 0, name: 'Revise, then\nreview' }, 0);
+  assert.ok(s.includes('DTSTART:19700101T000000Z\r\n'));
+  assert.ok(s.includes('SUMMARY:Revise\\, then\\nreview\r\n'));
+  assert.ok(s.includes('BEGIN:VALARM'));
 });
-import {searchWikipedia} from './research.mjs';
-import {readingSession,inertDocument} from './computer.mjs';
-test('public search sends only explicit terms and retains a revision citation',async()=>{
- const result=await searchWikipedia('recall',async(url,options)=>{
-   assert.equal(new URL(url).searchParams.get('gsrsearch'),'recall');assert.equal(options.credentials,'omit');
-   return {ok:true,json:async()=>({query:{pages:[{title:'Memory',index:1,lastrevid:123,extract:'Source text.'}]}})};
- });
- assert.equal(result[0].url,'https://en.wikipedia.org/w/index.php?oldid=123');
+import { searchWikipedia } from './research.mjs';
+import { readingSession, inertDocument } from './computer.mjs';
+test('public search sends only explicit terms and retains a revision citation', async () => {
+  const result = await searchWikipedia('recall', async (url, options) => {
+    assert.equal(new URL(url).searchParams.get('gsrsearch'), 'recall');
+    assert.equal(options.credentials, 'omit');
+    return {
+      ok: true,
+      json: async () => ({
+        query: { pages: [{ title: 'Memory', index: 1, lastrevid: 123, extract: 'Source text.' }] },
+      }),
+    };
+  });
+  assert.equal(result[0].url, 'https://en.wikipedia.org/w/index.php?oldid=123');
 });
-test('reading session scope denies ungranted operations, inert text remains escaped',()=>{
- const details={open:false},doc={body:{},querySelectorAll:()=>[details]};
- const run=readingSession({contentDocument:doc},['Expand answers']);run('Expand answers');assert.equal(details.open,true);
- assert.throws(()=>run('Read headings'));assert.throws(()=>run('Next screen'));
- assert.ok(inertDocument('# Hi\nQ || <img src=x>').includes('&lt;img src=x&gt;'));
+test('reading session scope denies ungranted operations, inert text remains escaped', () => {
+  const details = { open: false },
+    doc = { body: {}, querySelectorAll: () => [details] };
+  const run = readingSession({ contentDocument: doc }, ['Expand answers']);
+  run('Expand answers');
+  assert.equal(details.open, true);
+  assert.throws(() => run('Read headings'));
+  assert.throws(() => run('Next screen'));
+  assert.ok(inertDocument('# Hi\nQ || <img src=x>').includes('&lt;img src=x&gt;'));
 });
-test('reads spaced AQA box identifiers and identifiers on their own line',()=>{
- const result=indexPaper('0 1 . 2\nExplain duty of care. [4 marks]\n02\nDiscuss negligence. [6 marks]',
- '01.2 Credit foreseeability.\n2 Credit duty.');
- assert.deepEqual(result.map(r=>[r.id,r.marks,r.scheme]),[['01.2',4,'Credit foreseeability.'],['02',6,'Credit duty.']]);
+test('reads spaced AQA box identifiers and identifiers on their own line', () => {
+  const result = indexPaper(
+    '0 1 . 2\nExplain duty of care. [4 marks]\n02\nDiscuss negligence. [6 marks]',
+    '01.2 Credit foreseeability.\n2 Credit duty.',
+  );
+  assert.deepEqual(
+    result.map((r) => [r.id, r.marks, r.scheme]),
+    [
+      ['01.2', 4, 'Credit foreseeability.'],
+      ['02', 6, 'Credit duty.'],
+    ],
+  );
 });
-import {validateApp} from './builder.mjs';
-test('app spec accepts known components and rejects unrecognised executable shapes',()=>{
- const s={title:'Revision',sections:[{kind:'recall',title:'Memory',items:[{label:'Q',detail:'A'}]}]};
- assert.deepEqual(validateApp(s),s);s.sections[0].kind='script';assert.throws(()=>validateApp(s));
+import { validateApp } from './builder.mjs';
+test('app spec accepts known components and rejects unrecognised executable shapes', () => {
+  const s = {
+    title: 'Revision',
+    sections: [{ kind: 'recall', title: 'Memory', items: [{ label: 'Q', detail: 'A' }] }],
+  };
+  assert.deepEqual(validateApp(s), s);
+  s.sections[0].kind = 'script';
+  assert.throws(() => validateApp(s));
 });
-test('page boundary keeps paper and scheme locations distinct',()=>{
- const q=indexPaper('01 Explain memory. [4 marks]\f02 Evaluate negligence. [6 marks]','02 Duty.\f01 Retrieval.');
- assert.deepEqual(q.map(r=>[r.page,r.schemePage]),[[1,2],[2,1]]);
+test('page boundary keeps paper and scheme locations distinct', () => {
+  const q = indexPaper(
+    '01 Explain memory. [4 marks]\f02 Evaluate negligence. [6 marks]',
+    '02 Duty.\f01 Retrieval.',
+  );
+  assert.deepEqual(
+    q.map((r) => [r.page, r.schemePage]),
+    [
+      [1, 2],
+      [2, 1],
+    ],
+  );
 });
-test('Markdown table parser retains literal cell contents',()=>{
- assert.deepEqual(markdownParts('| Topic | Marks |\n|---|---:|\n| Memory | 4 |'),
- [{tag:'table',headers:['Topic','Marks'],rows:[['Memory','4']]}]);
+test('Markdown table parser retains literal cell contents', () => {
+  assert.deepEqual(markdownParts('| Topic | Marks |\n|---|---:|\n| Memory | 4 |'), [
+    { tag: 'table', headers: ['Topic', 'Marks'], rows: [['Memory', '4']] },
+  ]);
 });
-import {completeTask} from './workspace-data.mjs';
-test('recurring tasks advance to the next due day without duplicating missed occurrences',()=>{
- const d=new Date(2026,10,1,16).getTime(),now=new Date(2026,10,4,18).getTime();
- const t=completeTask({id:'a',name:'Review',time:d,repeat:'Daily',alerted:true},now);
- assert.equal(t.time,new Date(2026,10,5,16).getTime());assert.equal(t.alerted,false);assert.equal(t.done,false);
- assert.match(calendarEvent(t),/RRULE:FREQ=DAILY/);assert.equal(completeTask({done:false}).done,true);
+import { completeTask } from './workspace-data.mjs';
+test('recurring tasks advance to the next due day without duplicating missed occurrences', () => {
+  const d = new Date(2026, 10, 1, 16).getTime(),
+    now = new Date(2026, 10, 4, 18).getTime();
+  const t = completeTask({ id: 'a', name: 'Review', time: d, repeat: 'Daily', alerted: true }, now);
+  assert.equal(t.time, new Date(2026, 10, 5, 16).getTime());
+  assert.equal(t.alerted, false);
+  assert.equal(t.done, false);
+  assert.match(calendarEvent(t), /RRULE:FREQ=DAILY/);
+  assert.equal(completeTask({ done: false }).done, true);
+});
+import { reviewQueue } from './academic.mjs';
+test('study coach ranks missed and overdue cards while respecting future due dates', () => {
+  const now = 20 * 86400000;
+  const a = { q: 'steady', known: 8, missed: 1, due: now },
+    b = { q: 'weak', known: 1, missed: 6, due: now - 1000 },
+    c = { q: 'wait', due: now + 10 };
+  assert.deepEqual(reviewQueue([a, c, b], now), [b, a]);
 });

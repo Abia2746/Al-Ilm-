@@ -1,4 +1,5 @@
 """Run with Playwright Python and system Chromium. Uses a temporary browser profile."""
+
 import os
 import threading
 import unittest
@@ -10,13 +11,15 @@ from server import Handler
 class WorkspaceBrowser(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.http = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        cls.http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=cls.http.serve_forever, daemon=True).start()
         cls.pw = sync_playwright().start()
-        if os.getenv('ALILM_BROWSER')=='webkit':
-            cls.browser=cls.pw.webkit.launch()
+        if os.getenv("ALILM_BROWSER") == "webkit":
+            cls.browser = cls.pw.webkit.launch()
         else:
-            cls.browser=cls.pw.chromium.launch(executable_path=os.getenv('ALILM_CHROMIUM'),args=['--no-sandbox'])
+            cls.browser = cls.pw.chromium.launch(
+                executable_path=os.getenv("ALILM_CHROMIUM"), args=["--no-sandbox"]
+            )
 
     @classmethod
     def tearDownClass(cls):
@@ -26,118 +29,240 @@ class WorkspaceBrowser(unittest.TestCase):
         cls.http.server_close()
 
     def setUp(self):
-        self.page = self.browser.new_page(viewport={'width':768,'height':1024}, has_touch=True)
-        self.page.goto('http://127.0.0.1:'+str(self.http.server_port))
-        self.page.get_by_role('heading',name='Chat', exact=True).wait_for()
+        self.page = self.browser.new_page(
+            viewport={"width": 768, "height": 1024}, has_touch=True
+        )
+        self.page.goto("http://127.0.0.1:" + str(self.http.server_port))
+        self.page.get_by_role("heading", name="Chat", exact=True).wait_for()
 
     def tearDown(self):
         self.page.close()
 
     def click(self, name):
-        self.page.get_by_role('button',name=name,exact=True).click()
+        self.page.get_by_role("button", name=name, exact=True).click()
 
     def fill(self, name, value):
-        self.page.get_by_label(name,exact=True).fill(value)
+        self.page.get_by_label(name, exact=True).fill(value)
 
     def test_papers(self):
-        self.click('Past papers')
-        for name,value in [('Paper code and session','Example paper'),('Year','2025'),('Question paper text','01 Explain memory. [4 marks]'),('Corresponding mark scheme text','01 Credit relevant theory.')]:
-            self.fill(name,value)
-        self.click('Index paper')
-        self.page.get_by_text('Practise and compare').click()
-        self.page.get_by_text('View matched criteria').click()
-        self.page.get_by_text('Credit relevant theory.',exact=True).wait_for()
+        self.click("Past papers")
+        for name, value in [
+            ("Paper code and session", "Example paper"),
+            ("Year", "2025"),
+            ("Question paper text", "01 Explain memory. [4 marks]"),
+            ("Corresponding mark scheme text", "01 Credit relevant theory."),
+        ]:
+            self.fill(name, value)
+        self.click("Index paper")
+        self.page.get_by_text("Practise and compare").click()
+        self.page.get_by_text("View matched criteria").click()
+        self.page.get_by_text("Credit relevant theory.", exact=True).wait_for()
         self.page.reload()
-        self.click('Past papers')
-        self.page.get_by_role('heading',name='Memory',exact=True).wait_for()
-        self.fill('Filter by topic, year, marks or paper code','1999')
-        self.assertEqual(self.page.locator('article').count(),0)
+        self.click("Past papers")
+        self.page.get_by_role("heading", name="Memory", exact=True).wait_for()
+        self.fill("Filter by topic, year, marks or paper code", "1999")
+        self.assertEqual(self.page.locator("article").count(), 0)
 
     def test_worker(self):
-        self.click('Data analysis')
-        self.fill('CSV with a header row','score,label\n1,a\n5,b')
-        self.click('Analyse columns')
-        self.page.get_by_role('cell',name='3',exact=True).wait_for()
+        self.click("Data analysis")
+        self.fill("CSV with a header row", "score,label\n1,a\n5,b")
+        self.click("Analyse columns")
+        self.page.get_by_role("cell", name="3", exact=True).wait_for()
 
     def test_recall_export(self):
-        self.click('Active recall')
-        self.fill('Question','Explain retrieval');self.fill('Reference answer','Accessing memory')
-        self.click('Create card')
-        self.page.get_by_text('Compare with reference').click();self.click('Recalled')
-        self.page.get_by_text('0 due · 1 cards').wait_for()
-        self.click('Artifacts')
+        self.click("Active recall")
+        self.fill("Question", "Explain retrieval")
+        self.fill("Reference answer", "Accessing memory")
+        self.click("Create card")
+        self.page.get_by_text("Compare with reference").click()
+        self.click("Recalled")
+        self.page.get_by_text("0 due · 1 cards").wait_for()
+        self.click("Artifacts")
         with self.page.expect_download() as download:
-            self.click('Build recall app')
-        self.assertIn('Accessing memory',download.value.path().read_text())
+            self.click("Build recall app")
+        self.assertIn("Accessing memory", download.value.path().read_text())
 
     def test_project_isolation_and_legacy(self):
-        self.page.evaluate("localStorage.setItem('alilm-v1',JSON.stringify({notes:['Original note'],cards:[]}))")
-        self.page.reload();self.click('Notebook')
-        self.assertEqual(self.page.get_by_label('Note 1',exact=True).input_value(),'Original note')
-        self.page.once('dialog',lambda d:d.accept('Revision'));self.click('New project')
-        self.assertEqual(self.page.locator('article').count(),0)
-        self.page.get_by_label('Project',exact=True).select_option('0')
-        self.fill('Note 1','Edited');self.click('Save edit')
-        self.page.reload();self.click('Notebook')
-        self.assertEqual(self.page.get_by_label('Note 1').input_value(),'Edited')
+        self.page.evaluate(
+            "localStorage.setItem('alilm-v1',JSON.stringify({notes:['Original note'],cards:[]}))"
+        )
+        self.page.reload()
+        self.click("Notebook")
+        self.assertEqual(
+            self.page.get_by_label("Note 1", exact=True).input_value(), "Original note"
+        )
+        self.page.once("dialog", lambda d: d.accept("Revision"))
+        self.click("New project")
+        self.assertEqual(self.page.locator("article").count(), 0)
+        self.page.get_by_label("Project", exact=True).select_option("0")
+        self.fill("Note 1", "Edited")
+        self.click("Save edit")
+        self.page.reload()
+        self.click("Notebook")
+        self.assertEqual(self.page.get_by_label("Note 1").input_value(), "Edited")
 
     def test_chat_failure(self):
-        self.page.route('**/api/chat',lambda r:r.fulfill(status=400,content_type='application/json',body='{"error":"No local model"}'))
-        self.fill('Message','Hello');self.click('Send to local model')
-        self.page.get_by_role('status').get_by_text('No local model').wait_for()
-        self.assertEqual(self.page.get_by_label('Message',exact=True).input_value(),'Hello')
+        self.page.route(
+            "**/api/chat",
+            lambda r: r.fulfill(
+                status=400,
+                content_type="application/json",
+                body='{"error":"No local model"}',
+            ),
+        )
+        self.fill("Message", "Hello")
+        self.click("Send to local model")
+        self.page.get_by_role("status").get_by_text("No local model").wait_for()
+        self.assertEqual(
+            self.page.get_by_label("Message", exact=True).input_value(), "Hello"
+        )
 
     def test_local_research(self):
-        self.click('Source research');self.fill('Source title or URL','Lecture')
-        self.fill('Source text','Introduction\nMemory is the topic.');self.click('Save source')
-        self.fill('Search source passages','memory');self.click('Find evidence')
-        self.page.get_by_text('Lecture · line 2',exact=True).wait_for()
+        self.click("Source research")
+        self.fill("Source title or URL", "Lecture")
+        self.fill("Source text", "Introduction\nMemory is the topic.")
+        self.click("Save source")
+        self.fill("Search source passages", "memory")
+        self.click("Find evidence")
+        self.page.get_by_text("Lecture · line 2", exact=True).wait_for()
 
     def test_responsive_width(self):
-        for width in [390,768,1024]:
-            self.page.set_viewport_size({'width':width,'height':900})
-            self.assertLessEqual(self.page.evaluate('document.documentElement.scrollWidth'),width)
+        for width in [390, 768, 1024]:
+            self.page.set_viewport_size({"width": width, "height": 900})
+            self.assertLessEqual(
+                self.page.evaluate("document.documentElement.scrollWidth"), width
+            )
 
     def test_response_and_project_context(self):
         import json
-        self.click('Notebook');self.fill('New note','Private memory');self.click('Save note')
-        self.click('Settings');self.fill('Assistant instructions for this project','Use short paragraphs');self.click('Save instructions')
-        self.click('Chat')
-        payloads=[]
+
+        self.click("Notebook")
+        self.fill("New note", "Private memory")
+        self.click("Save note")
+        self.click("Settings")
+        self.fill("Assistant instructions for this project", "Use short paragraphs")
+        self.click("Save instructions")
+        self.click("Chat")
+        payloads = []
+
         def model(route):
             payloads.append(route.request.post_data_json)
-            blocks=[{'type':'paragraph','text':'**Fixture** answer'},{'type':'recall','question':'Recall prompt','answer':'Revealed text'}]
-            route.fulfill(content_type='application/json',body=json.dumps({'model':'fixture','response':json.dumps({'blocks':blocks})}))
-        self.page.route('**/api/chat',model)
-        self.fill('Message','Hello');self.click('Send to local model')
-        self.page.get_by_text('Recall prompt',exact=True).click();self.page.get_by_text('Revealed text').wait_for()
-        self.assertNotIn('Private memory',payloads[0]['messages'][-1]['content'])
-        self.assertIn('Use short paragraphs',payloads[0]['messages'][-1]['content'])
-        self.page.get_by_label('Project notes').select_option(label='Include notes with this message')
-        self.fill('Message','Follow up');self.click('Send to local model')
-        self.page.get_by_text('Follow up',exact=True).wait_for()
-        self.assertIn('Private memory',payloads[-1]['messages'][-1]['content'])
+            blocks = [
+                {"type": "paragraph", "text": "**Fixture** answer"},
+                {
+                    "type": "recall",
+                    "question": "Recall prompt",
+                    "answer": "Revealed text",
+                },
+            ]
+            route.fulfill(
+                content_type="application/json",
+                body=json.dumps(
+                    {"model": "fixture", "response": json.dumps({"blocks": blocks})}
+                ),
+            )
+
+        self.page.route("**/api/chat", model)
+        self.fill("Message", "Hello")
+        self.click("Send to local model")
+        self.page.get_by_text("Recall prompt", exact=True).click()
+        self.page.get_by_text("Revealed text").wait_for()
+        self.assertNotIn("Private memory", payloads[0]["messages"][-1]["content"])
+        self.assertIn("Use short paragraphs", payloads[0]["messages"][-1]["content"])
+        self.page.get_by_label("Project notes").select_option(
+            label="Include notes with this message"
+        )
+        self.fill("Message", "Follow up")
+        self.click("Send to local model")
+        self.page.get_by_text("Follow up", exact=True).wait_for()
+        self.assertIn("Private memory", payloads[-1]["messages"][-1]["content"])
 
     def test_reading_session(self):
-        self.click('Reading pane');self.fill('Offline document text','# Revision\nQuestion || Visible answer')
-        self.page.get_by_label('Allow expand answers').check();self.click('Open scoped reading session')
-        self.page.frame_locator('iframe').get_by_text('Question',exact=True).wait_for()
-        self.click('Expand answers')
-        self.page.frame_locator('iframe').get_by_text('Visible answer').wait_for()
-        self.assertEqual(self.page.get_by_role('button',name='Next screen').count(),0)
-        self.click('Revoke session');self.assertEqual(self.page.locator('iframe').count(),0)
+        self.click("Reading pane")
+        self.fill("Offline document text", "# Revision\nQuestion || Visible answer")
+        self.page.get_by_label("Allow expand answers").check()
+        self.click("Open scoped reading session")
+        self.page.frame_locator("iframe").get_by_text("Question", exact=True).wait_for()
+        self.click("Expand answers")
+        self.page.frame_locator("iframe").get_by_text("Visible answer").wait_for()
+        self.assertEqual(self.page.get_by_role("button", name="Next screen").count(), 0)
+        self.click("Revoke session")
+        self.assertEqual(self.page.locator("iframe").count(), 0)
 
     def test_scheduled_calendar(self):
-        self.click('Tasks');self.fill('Task','Exam prep');self.fill('Due','2020-01-01T12:30')
-        self.click('Schedule');self.page.get_by_role('status').get_by_text('Due now · Exam prep').wait_for()
-        with self.page.expect_download() as item:self.click('Export calendar event')
-        self.assertIn('BEGIN:VALARM',item.value.path().read_text())
-        self.click('Complete');self.page.get_by_text('Completed ·',exact=False).wait_for()
+        self.click("Tasks")
+        self.fill("Task", "Exam prep")
+        self.fill("Due", "2020-01-01T12:30")
+        self.click("Schedule")
+        self.page.get_by_role("status").get_by_text("Due now · Exam prep").wait_for()
+        with self.page.expect_download() as item:
+            self.click("Export calendar event")
+        self.assertIn("BEGIN:VALARM", item.value.path().read_text())
+        self.click("Complete")
+        self.page.get_by_text("Completed ·", exact=False).wait_for()
 
     def test_markdown_and_clear(self):
-        self.click('Artifacts');self.fill('Document title','Revision');self.fill('Document text','My notes')
-        with self.page.expect_download() as item:self.click('Download Markdown')
-        self.assertEqual(item.value.path().read_text(),'# Revision\n\nMy notes\n')
-        self.click('Notebook');self.fill('New note','Temporary');self.click('Save note')
-        self.click('Settings');self.page.once('dialog',lambda d:d.accept());self.click('Delete local data')
-        self.page.reload();self.click('Notebook');self.assertEqual(self.page.locator('article').count(),0)
+        self.click("Artifacts")
+        self.fill("Document title", "Revision")
+        self.fill("Document text", "My notes")
+        with self.page.expect_download() as item:
+            self.click("Download Markdown")
+        self.assertEqual(item.value.path().read_text(), "# Revision\n\nMy notes\n")
+        self.click("Notebook")
+        self.fill("New note", "Temporary")
+        self.click("Save note")
+        self.click("Settings")
+        self.page.once("dialog", lambda d: d.accept())
+        self.click("Delete local data")
+        self.page.reload()
+        self.click("Notebook")
+        self.assertEqual(self.page.locator("article").count(), 0)
+
+    def test_offline_notes(self):
+        offline_host = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=offline_host.serve_forever, daemon=True).start()
+        self.addCleanup(offline_host.server_close)
+        self.addCleanup(offline_host.shutdown)
+        self.page.goto("http://127.0.0.1:" + str(offline_host.server_port))
+        self.click("Settings")
+        self.click("Enable offline workspace")
+        self.page.get_by_role("status").get_by_text(
+            "Workspace available offline.", exact=False
+        ).wait_for(timeout=30000)
+        self.page.reload()
+        self.click("Notebook")
+        self.fill("New note", "Offline revision")
+        self.click("Save note")
+        self.page.wait_for_function("!!navigator.serviceWorker.controller")
+        offline_host.shutdown()
+        offline_host.server_close()
+        self.page.reload()
+        self.click("Notebook")
+        self.assertEqual(
+            self.page.get_by_label("Note 1").input_value(), "Offline revision"
+        )
+
+    def test_saved_conversations(self):
+        import json
+
+        reply = {
+            "model": "test",
+            "response": json.dumps(
+                {"blocks": [{"type": "paragraph", "text": "A response"}]}
+            ),
+        }
+        self.page.route(
+            "**/api/chat",
+            lambda r: r.fulfill(
+                content_type="application/json", body=json.dumps(reply)
+            ),
+        )
+        self.fill("Message", "First topic")
+        self.click("Send to local model")
+        self.page.get_by_text("A response", exact=True).wait_for()
+        self.page.get_by_text("Conversations", exact=True).click()
+        self.click("New conversation")
+        self.assertEqual(self.page.locator("article.message").count(), 0)
+        self.page.get_by_text("Conversations", exact=True).click()
+        self.click("First topic")
+        self.page.get_by_text("A response", exact=True).wait_for()

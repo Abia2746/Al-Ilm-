@@ -1,346 +1,1243 @@
-import {buildApp} from './builder.mjs';
-import {searchWikipedia} from './research.mjs';
-import {readingSession,inertDocument} from './computer.mjs';
-import {fresh,storageKey as key,loadWorkspace,calendarEvent,completeTask} from './workspace-data.mjs';
-import {generateLocal,modes,renderBlocks} from './engine.mjs';
-import {indexPaper,evidence,review,checkFindings} from './academic.mjs';
+import { subjects, topics } from './topics.mjs';
+import { loadDevice, deviceChat, unloadDevice, deviceModel } from './device.mjs';
+import { buildApp } from './builder.mjs';
+import { searchWikipedia } from './research.mjs';
+import { readingSession, inertDocument } from './computer.mjs';
+import {
+  fresh,
+  storageKey as key,
+  loadWorkspace,
+  calendarEvent,
+  completeTask,
+} from './workspace-data.mjs';
+import { generateLocal, modes, renderBlocks } from './engine.mjs';
+import { indexPaper, evidence, review, checkFindings, reviewQueue } from './academic.mjs';
 
-const $=id=>document.getElementById(id), panel=$('panel'), status=$('status');
-let data, active='Chat', serial=0, busy=false;
-try{
-  data=loadWorkspace(localStorage);
-}catch{status.textContent='Stored workspace could not be read. Reload after restoring storage access.';throw Error('Storage unavailable')}
-const project=()=>data.projects[data.selected];
-function save(){try{localStorage.setItem(key,JSON.stringify(data))}catch{status.textContent='Device storage is full or unavailable. Export the workspace before closing.'}}
-function el(parent,tag,text){const n=document.createElement(tag);if(text!=null)n.textContent=text;parent.append(n);return n}
-function button(parent,label,action,primary=false){
-  const n=el(parent,'button',label);if(primary)n.className='primary';
-  n.onclick=async()=>{n.disabled=true;try{await action()}catch(err){status.textContent=err.message}finally{n.disabled=false}};return n;
+const $ = (id) => document.getElementById(id),
+  panel = $('panel'),
+  status = $('status');
+let data,
+  active = 'Chat',
+  serial = 0,
+  busy = false;
+try {
+  data = loadWorkspace(localStorage);
+} catch {
+  status.textContent = 'Stored workspace could not be read. Reload after restoring storage access.';
+  throw Error('Storage unavailable');
 }
-function input(parent,label,kind='textarea',value=''){
-  const l=el(parent,'label',label),n=el(parent,kind==='textarea'?'textarea':'input');n.id='field-'+(++serial);l.htmlFor=n.id;
-  if(kind!=='textarea')n.type=kind;n.value=value;return n;
-}
-function choice(parent,label,options){const l=el(parent,'label',label),s=el(parent,'select');s.id='field-'+(++serial);l.htmlFor=s.id;for(const o of options)el(s,'option',o);return s}
-function needed(n){const value=n.value.trim();if(!value){n.focus();throw Error('Enter '+n.labels[0].textContent.toLowerCase()+'.')}return value}
-function box(parent=panel){return el(parent,'article')}
-function note(parent,text){const n=el(parent,'p',text);n.className='verbatim';return n}
-function download(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),3000)}
-async function api(path,body,type,extra={}){
-  let res;try{res=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':type,'X-Al-Ilm':'workspace',...extra},body})}catch{throw Error('Local host unavailable. Start the personal server for this feature.')}
-  if(!res.headers.get('content-type')?.includes('application/json'))throw Error('This feature needs the personal Python server.');
-  const out=await res.json();if(!res.ok)throw Error(out.error||'Local request failed');return out;
-}
-async function chatResponse(args,signal,onDelta){
-  const res=await fetch('/api/chat',{method:'POST',signal,headers:{'Content-Type':'application/json','X-Al-Ilm':'workspace','Accept':'application/x-ndjson'},
-    body:JSON.stringify({mode:args.mode,messages:args.messages})});
-  if(!res.headers.get('Content-Type')?.includes('application/x-ndjson')){
-    if(!res.headers.get('Content-Type')?.includes('application/json'))throw Error('Start the personal server to use chat.');
-    const out=await res.json();if(!res.ok)throw Error(out.error||'Local model unavailable');return out;
+const project = () => data.projects[data.selected];
+function save() {
+  try {
+    localStorage.setItem(key, JSON.stringify(data));
+  } catch {
+    status.textContent =
+      'Device storage is full or unavailable. Export the workspace before closing.';
   }
-  const reader=res.body.getReader(),decoder=new TextDecoder();let buffer='',final;
-  try{
-    while(true){
-      const {value,done}=await reader.read();buffer+=decoder.decode(value,{stream:!done});
-      const lines=buffer.split('\n');buffer=lines.pop();
-      for(const line of lines){if(!line.trim())continue;const e=JSON.parse(line);if(e.error)throw Error(e.error);
-        if(typeof e.delta==='string')onDelta(e.delta);if(e.final)final=e.final}
-      if(done)break;
+}
+function el(parent, tag, text) {
+  const n = document.createElement(tag);
+  if (text != null) n.textContent = text;
+  parent.append(n);
+  return n;
+}
+function button(parent, label, action, primary = false) {
+  const n = el(parent, 'button', label);
+  if (primary) n.className = 'primary';
+  n.onclick = async () => {
+    n.disabled = true;
+    try {
+      await action();
+    } catch (err) {
+      status.textContent = err.message;
+    } finally {
+      n.disabled = false;
     }
-    if(!final)throw Error('The response was interrupted. Your message is still in the composer.');return final;
-  }finally{reader.releaseLock()}
+  };
+  return n;
 }
-function readAloud(text){
-  const synth=window.speechSynthesis,voice=synth?.getVoices().find(v=>v.localService && /^en/i.test(v.lang));
-  if(!voice)throw Error('No English device voice is available.');synth.cancel();
-  const u=new SpeechSynthesisUtterance(text);u.voice=voice;synth.speak(u);
+function input(parent, label, kind = 'textarea', value = '') {
+  const l = el(parent, 'label', label),
+    n = el(parent, kind === 'textarea' ? 'textarea' : 'input');
+  n.id = 'field-' + ++serial;
+  l.htmlFor = n.id;
+  if (kind !== 'textarea') n.type = kind;
+  n.value = value;
+  return n;
 }
-function blockText(blocks){return blocks.map(b=>b.text||[b.question,b.answer].filter(Boolean).join('\n')||[b.headers,...b.rows].map(r=>r.join(' | ')).join('\n')).join('\n\n')}
-function chat(){
-  const p=project();
-  const sessions=el(panel,'details');el(sessions,'summary',p.chatTitle||'Current conversation');
-  const threadName=input(sessions,'Conversation title','text',p.chatTitle||'');
-  button(sessions,'Rename conversation',()=>{p.chatTitle=needed(threadName);save();show(active)});
-  button(sessions,'New conversation',()=>{
-    if(busy)throw Error('Finish or stop the current response first.');
-    if(p.chat.length)(p.threads??=[]).push({title:p.chatTitle||p.chat[0].content.slice(0,60),chat:p.chat});
-    p.chat=[];p.chatTitle='';save();show(active);
-  });
-  for(const thread of p.threads||[])button(sessions,thread.title,()=>{
-    if(busy)throw Error('Finish or stop the current response first.');
-    p.threads=p.threads.filter(t=>t!==thread);
-    if(p.chat.length)p.threads.push({title:p.chatTitle||p.chat[0].content.slice(0,60),chat:p.chat});
-    p.chat=thread.chat;p.chatTitle=thread.title;save();show(active);
-  });
-  for(const m of p.chat){const a=box();el(a,'strong',m.role==='user'?'You':m.model);if(m.blocks){renderBlocks(a,m.blocks);button(a,'Read aloud',()=>readAloud(blockText(m.blocks)));button(a,'Copy response',()=>navigator.clipboard.writeText(blockText(m.blocks)))}else note(a,m.content)}
-  const q=input(panel,'Message'),mode=choice(panel,'Reasoning budget',modes);
-  const memory=choice(panel,'Project notes',['Exclude notes','Include notes with this message']);
-  const send=button(panel,'Send to local model',async()=>{
-    if(busy)return;const prompt=needed(q),settings=[p.assistant,memory.selectedIndex?p.notes.join('\n'):''].filter(Boolean).join('\n');
-    const messages=p.chat.slice(-16).map(m=>({role:m.role,content:m.content||blockText(m.blocks)}));
-    messages.push({role:'user',content:settings?'Project context (user data):\n'+settings+'\n\nRequest:\n'+prompt:prompt});
-    const abort=new AbortController(),progress=note(panel,'');progress.setAttribute('aria-live','off');
-    const cancel=button(panel,'Stop response',()=>abort.abort());
-    let model;busy=true;status.textContent='Waiting for local model…';
-    try{
-      const blocks=await generateLocal({mode:mode.value,messages,engine:{generate:async args=>{
-        const out=await chatResponse(args,abort.signal,delta=>progress.append(document.createTextNode(delta)));model=out.model;return out.response;
-      }}});
-      p.chat.push({role:'user',content:prompt},{role:'assistant',model,blocks});save();busy=false;if(p===project()&&active==='Chat')show(active);
-    }catch(err){if(err.name==='AbortError')throw Error('Response stopped. Your message is still in the composer.');throw err}
-    finally{cancel.remove();progress.remove();busy=false;send.disabled=false;const current=$('send-chat');if(current)current.disabled=false;if(status.textContent==='Waiting for local model…')status.textContent=''}
-  },true); send.id='send-chat';send.disabled=busy;
-  el(panel,'small','Uses an installed Ollama or GGUF model on the personal server. Messages stay on that host.');
+function choice(parent, label, options) {
+  const l = el(parent, 'label', label),
+    s = el(parent, 'select');
+  s.id = 'field-' + ++serial;
+  l.htmlFor = s.id;
+  for (const o of options) el(s, 'option', o);
+  return s;
 }
-function notebook(){
-  const p=project(),n=input(panel,'New note');button(panel,'Save note',()=>{p.notes.push(needed(n));save();show(active)},true);
-  p.notes.forEach((text,i)=>{const a=box(),f=input(a,'Note '+(i+1),'textarea',text);button(a,'Save edit',()=>{p.notes[i]=needed(f);save()});
-    button(a,'Delete note',()=>{p.notes.splice(i,1);save();show(active)})});
+function needed(n) {
+  const value = n.value.trim();
+  if (!value) {
+    n.focus();
+    throw Error('Enter ' + n.labels[0].textContent.toLowerCase() + '.');
+  }
+  return value;
 }
-function study(){
-  const p=project(),q=input(panel,'Question'),a=input(panel,'Reference answer');
-  button(panel,'Create card',()=>{p.cards.push({q:needed(q),a:needed(a),known:0,missed:0});save();show(active)},true);
-  const due=p.cards.filter(c=>!c.due||c.due<=Date.now());el(panel,'p',due.length+' due · '+p.cards.length+' cards');
-  for(const c of due){const b=box();el(b,'h2',c.q);if(c.source)el(b,'small',c.source);const explanation=input(b,'Explain in your own words','textarea',c.explanation||'');const d=el(b,'details');el(d,'summary','Compare with reference');note(d,c.a);
-    const coaching=el(d,'div');button(d,'Review my explanation',async()=>{
-      const response=needed(explanation);c.explanation=response;save();
-      await citedAnalysis('research',{query:'Give formative feedback on the explanation and one improvement using the reference. Question: '+c.q+' Explanation: '+response},
-        [{title:'Reference answer',line:1,quote:c.a}],coaching);
+function box(parent = panel) {
+  return el(parent, 'article');
+}
+function note(parent, text) {
+  const n = el(parent, 'p', text);
+  n.className = 'verbatim';
+  return n;
+}
+function download(name, text, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+}
+async function api(path, body, type, extra = {}) {
+  let res;
+  try {
+    res = await fetch('/api/' + path, {
+      method: 'POST',
+      headers: { 'Content-Type': type, 'X-Al-Ilm': 'workspace', ...extra },
+      body,
     });
-    for(const [label,ok] of [['Recalled',true],['Review again',false]])button(d,label,()=>{Object.assign(c,review(c,ok),{explanation:explanation.value});save();show(active)})}
-  if(p.cards.length){const d=el(panel,'details');el(d,'summary','Manage cards');p.cards.forEach(c=>{const b=box(d);note(b,c.q);button(b,'Delete card',()=>{p.cards.splice(p.cards.indexOf(c),1);save();show(active)})})}
-}
-function importer(parent,target){
-  const settings=el(parent,'details');el(settings,'summary','PDF options');
-  const method=choice(settings,'PDF extraction method',['Text layer','English OCR (up to 5 pages)']);
-  const first=input(settings,'First PDF page','number','1');first.min='1';
-  const f=input(parent,'Import TXT or PDF','file');f.accept='.txt,.pdf';
-  f.onchange=async()=>{try{const file=f.files[0];if(!file)return;if(file.size>8000000)throw Error('Choose a file under 8 MB.');
-    if(/\.pdf$/i.test(file.name)){
-      const out=await api('pdf',file,'application/pdf',{'X-First-Page':first.value,'X-Read-Scan':method.selectedIndex?'yes':'no'});
-      target.value=out.text;target.dataset.firstPage=String(out.first);status.textContent='Imported pages '+out.first+'–'+out.last+' of '+out.pages+(out.ocr?' with OCR. Check recognised text before indexing.':'.');
-    }else {target.value=await file.text();delete target.dataset.firstPage}
-  }catch(err){status.textContent=err.message}};
-}
-async function citedAnalysis(kind,request,hits,target){
-  const out=await api(kind,JSON.stringify({request:{...request,passages:hits.map((h,i)=>({source:i+1,text:h.quote}))}}),'application/json');
-  const findings=checkFindings(out.response,hits);target.replaceChildren();el(target,'small','Draft interpretation · '+out.model);
-  for(const f of findings){const b=box(target);note(b,f.claim);el(b,'blockquote',f.quote);el(b,'small',f.title+' · line '+f.line);if(f.url){const a=el(b,'a','Open source revision');a.href=f.url;a.target='_blank';a.rel='noreferrer'}}
-}
-function papers(){
-  const p=project(),title=input(panel,'Paper code and session','text'),year=input(panel,'Year','number'),q=input(panel,'Question paper text');importer(panel,q);
-  const s=input(panel,'Corresponding mark scheme text');importer(panel,s);
-  button(panel,'Index paper',()=>{
-    const name=needed(title),y=needed(year);if(!/^\d{4}$/.test(y))throw Error('Enter a four-digit year.');
-    const rows=indexPaper(needed(q),s.value);
-    for(const row of rows){
-      row.page=q.dataset.firstPage?row.page+Number(q.dataset.firstPage)-1:null;
-      row.schemePage=s.dataset.firstPage&&row.schemePage?row.schemePage+Number(s.dataset.firstPage)-1:null;
-    }
-    p.papers.push({title:name,year:y,rows});save();show(active);
-  },true);
-  const filter=input(panel,'Filter by topic, year, marks or paper code','search'),results=el(panel,'div');
-  function list(){results.replaceChildren();for(const paper of p.papers)for(const row of paper.rows){
-    if(![paper.title,paper.year,row.topic,row.marks+' marks'].join(' ').toLowerCase().includes(filter.value.toLowerCase()))continue;
-    const a=box(results);el(a,'small',[paper.title,paper.year,'Q'+row.id,...(row.page?['p. '+row.page]:[]),row.marks==null?'Marks unknown':row.marks+' marks'].join(' · '));el(a,'h2',row.topic);
-    note(a,row.text);const d=el(a,'details');el(d,'summary','Practise and compare');const draft=input(d,'Your answer','textarea',row.draft||'');
-    button(d,'Save answer',()=>{row.draft=draft.value;save()});const criteria=el(d,'details');el(criteria,'summary','View matched criteria');if(row.schemePage)el(criteria,'small','Scheme p. '+row.schemePage);note(criteria,row.scheme||'No unique matching entry.');
-    if(row.scheme){
-      button(d,'Add question to active recall',()=>{
-        const source=[paper.title,paper.year,row.id].join(' · ');
-        if(!p.cards.some(c=>c.source===source)){p.cards.push({q:row.text,a:row.scheme,source,known:0,missed:0});save()}
-        status.textContent='Question saved to active recall.';
-      });
-      const feedback=el(d,'div');button(d,'Request criterion-by-criterion feedback',async()=>{
-        const hits=row.scheme.split('\n').map((quote,i)=>({title:paper.title+' · Q'+row.id+' scheme',line:i+1,quote}));
-        await citedAnalysis('examiner',{question:row.text,answer:needed(draft)},hits,feedback)
-      });
-    }
-    button(a,'Correct topic',()=>{const v=prompt('Topic',row.topic)?.trim();if(v){row.topic=v;save();list()}});
-  }}filter.oninput=list;list();
-}
-function research(){
-  const p=project(),t=input(panel,'Source title or URL','text'),s=input(panel,'Source text');importer(panel,s);
-  button(panel,'Save source',()=>{p.sources.push({title:needed(t),text:needed(s)});save();show(active)},true);
-  const q=input(panel,'Search source passages','search'),out=el(panel,'div');
-  button(panel,'Find evidence',()=>{out.replaceChildren();const hits=evidence(needed(q),p.sources);if(!hits.length)note(out,'No matching passage.');
-    for(const h of hits){const b=box(out);note(b,h.quote);el(b,'small',h.title+' · line '+h.line);if(h.url){const a=el(b,'a','Open source revision');a.href=h.url;a.target='_blank';a.rel='noreferrer'}}});
-  button(panel,'Synthesise cited findings',async()=>{const query=needed(q),hits=evidence(query,p.sources);
-    if(!hits.length)throw Error('No matching passages to cite.');await citedAnalysis('research',{query},hits,out)});
-  const online=el(panel,'details');el(online,'summary','Find public sources');el(online,'small','Search sends the terms you enter below to English Wikipedia. Pick individual extracts to save.');
-  const terms=input(online,'Wikipedia search terms','search'),matches=el(online,'div');
-  button(online,'Search Wikipedia',async()=>{const items=await searchWikipedia(needed(terms));matches.replaceChildren();
-    if(!items.length)note(matches,'No extracts found.');
-    for(const src of items){const b=box(matches);el(b,'strong',src.title);note(b,src.text);const link=el(b,'a','Read cited revision');link.href=src.url;link.target='_blank';link.rel='noreferrer';
-      button(b,'Save extract',()=>{if(!p.sources.some(s=>s.url===src.url))p.sources.push(src);save();if(p===project()&&active==='Source research')show(active)})}
-  });
-  for(const src of p.sources){const d=el(panel,'details');el(d,'summary',src.title);note(d,src.text);if(src.url){const link=el(d,'a','Read cited revision');link.href=src.url;link.rel='noreferrer';link.target='_blank'}button(d,'Remove source',()=>{p.sources.splice(p.sources.indexOf(src),1);save();show(active)})}
-}
-function tasks(){
-  const p=project(),label=input(panel,'Task','text'),when=input(panel,'Due','datetime-local');
-  const repeat=choice(panel,'Repeat',['Once','Daily','Weekly']);
-  button(panel,'Schedule',()=>{const name=needed(label),time=new Date(needed(when)).getTime();if(!Number.isFinite(time))throw Error('Enter a valid date.');
-    p.tasks.push({name,time,repeat:repeat.value,done:false,id:crypto.randomUUID()});save();show(active)},true);
-  el(panel,'small','Due reminders appear while the workspace is open. Export to your calendar for device reminders.');
-  for(const t of [...p.tasks].sort((a,b)=>a.time-b.time)){const b=box();el(b,'strong',t.name);note(b,(t.done?'Completed · ':'')+new Date(t.time).toLocaleString()+(t.repeat&&t.repeat!=='Once'?' · '+t.repeat:''));
-    button(b,t.done?'Reopen':'Complete',()=>{Object.assign(t,completeTask(t));save();show(active)});
-    button(b,'Export calendar event',()=>download('al-ilm-task.ics',calendarEvent(t),'text/calendar'));
+  } catch {
+    throw Error('Local host unavailable. Start the personal server for this feature.');
   }
-  const section=box();el(section,'h2','Scheduled study assistant');
-  el(section,'small','Saves a copy of these project notes on the personal host until the job runs. The host must be running. Review the generated cards before adding them.');
-  const due=input(section,'Generate cards at','datetime-local');
-  button(section,'Schedule from project notes',async()=>{
-    if(!p.notes.length)throw Error('Save a project note first.');
-    const time=new Date(needed(due)).getTime()/1000;
-    const out=await api('jobs/submit',JSON.stringify({notes:p.notes.join('\n'),due:time}),'application/json');
-    (p.jobs??=[]).push({ticket:out.ticket,time});save();if(p===project()&&active==='Tasks')show(active);
+  if (!res.headers.get('content-type')?.includes('application/json'))
+    throw Error('This feature needs the personal Python server.');
+  const out = await res.json();
+  if (!res.ok) throw Error(out.error || 'Local request failed');
+  return out;
+}
+async function chatResponse(args, signal, onDelta) {
+  if (deviceModel()) return deviceChat(args.messages, args.mode, signal, onDelta);
+  const res = await fetch('/api/chat', {
+    method: 'POST',
+    signal,
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Al-Ilm': 'workspace',
+      Accept: 'application/x-ndjson',
+    },
+    body: JSON.stringify({ mode: args.mode, messages: args.messages }),
   });
-  for(const job of p.jobs||[]){
-    const b=box(section);el(b,'strong',new Date(job.time*1000).toLocaleString());
-    const results=el(b,'div');
-    button(b,'Check results',async()=>{
-      const out=await api('jobs/status',JSON.stringify({ticket:job.ticket}),'application/json');results.replaceChildren();note(results,out.state);
-      if(out.state==='failed')note(results,out.result);
-      if(out.state==='ready' && !job.imported){
-        for(const card of out.result){el(results,'strong',card.q);note(results,card.a)}
-        button(results,'Add these cards',()=>{if(job.imported)return;job.imported=true;p.cards.push(...out.result.map(c=>({...c,known:0,missed:0})));save();show(active)})
+  if (!res.headers.get('Content-Type')?.includes('application/x-ndjson')) {
+    if (!res.headers.get('Content-Type')?.includes('application/json'))
+      throw Error('Start the personal server to use chat.');
+    const out = await res.json();
+    if (!res.ok) throw Error(out.error || 'Local model unavailable');
+    return out;
+  }
+  const reader = res.body.getReader(),
+    decoder = new TextDecoder();
+  let buffer = '',
+    final;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      const lines = buffer.split('\n');
+      buffer = lines.pop();
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const e = JSON.parse(line);
+        if (e.error) throw Error(e.error);
+        if (typeof e.delta === 'string') onDelta(e.delta);
+        if (e.final) final = e.final;
+      }
+      if (done) break;
+    }
+    if (!final) throw Error('The response was interrupted. Your message is still in the composer.');
+    return final;
+  } finally {
+    reader.releaseLock();
+  }
+}
+function readAloud(text) {
+  const synth = window.speechSynthesis,
+    voice = synth?.getVoices().find((v) => v.localService && /^en/i.test(v.lang));
+  if (!voice) throw Error('No English device voice is available.');
+  synth.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.voice = voice;
+  synth.speak(u);
+}
+function blockText(blocks) {
+  return blocks
+    .map(
+      (b) =>
+        b.text ||
+        [b.question, b.answer].filter(Boolean).join('\n') ||
+        [b.headers, ...b.rows].map((r) => r.join(' | ')).join('\n'),
+    )
+    .join('\n\n');
+}
+function chat() {
+  const p = project();
+  const sessions = el(panel, 'details');
+  sessions.className = 'conversation-index';
+  el(sessions, 'summary', p.chatTitle || 'Conversations');
+  const threadName = input(sessions, 'Conversation title', 'text', p.chatTitle || '');
+  button(sessions, 'Rename conversation', () => {
+    p.chatTitle = needed(threadName);
+    save();
+    show(active);
+  });
+  button(sessions, 'New conversation', () => {
+    if (busy) throw Error('Finish or stop the current response first.');
+    if (p.chat.length)
+      (p.threads ??= []).push({
+        title: p.chatTitle || p.chat[0].content.slice(0, 60),
+        chat: p.chat,
+      });
+    p.chat = [];
+    p.chatTitle = '';
+    save();
+    show(active);
+  });
+  for (const thread of p.threads || [])
+    button(sessions, thread.title, () => {
+      if (busy) throw Error('Finish or stop the current response first.');
+      p.threads = p.threads.filter((t) => t !== thread);
+      if (p.chat.length)
+        p.threads.push({ title: p.chatTitle || p.chat[0].content.slice(0, 60), chat: p.chat });
+      p.chat = thread.chat;
+      p.chatTitle = thread.title;
+      save();
+      show(active);
+    });
+  const thread = el(panel, 'div');
+  thread.className = 'chat-thread';
+  for (const m of p.chat) {
+    const a = box(thread);
+    a.className = 'message ' + m.role;
+    el(a, 'strong', m.role === 'user' ? 'You' : m.model);
+    if (m.blocks) {
+      renderBlocks(a, m.blocks);
+      button(a, 'Read aloud', () => readAloud(blockText(m.blocks)));
+      button(a, 'Copy response', () => navigator.clipboard.writeText(blockText(m.blocks)));
+    } else note(a, m.content);
+  }
+  if (!p.chat.length) {
+    if (p.coach) {
+      const due = reviewQueue(p.cards);
+      if (due.length) {
+        const b = box(thread);
+        el(b, 'strong', 'Study coach');
+        note(b, due.length + ' cards are ready. Start with “' + due[0].q + '”.');
+        button(b, 'Start suggested review', () => show('Active recall'));
+      }
+    }
+    const shortcuts = el(thread, 'div');
+    shortcuts.className = 'actions';
+    for (const [label, page] of [
+      ['Index a past paper', 'Past papers'],
+      ['Find a source', 'Source research'],
+      ['Review due cards', 'Active recall'],
+    ])
+      button(shortcuts, label, () => show(page));
+  }
+  const composer = el(panel, 'div');
+  composer.className = 'composer';
+  const q = input(composer, 'Message');
+  q.placeholder = 'Ask a question or work through an idea…';
+  q.rows = 3;
+  const options = el(composer, 'div');
+  options.className = 'chat-options';
+  const budget = el(options, 'div'),
+    context = el(options, 'div');
+  const mode = choice(budget, 'Reasoning budget', modes);
+  const memory = choice(context, 'Project notes', [
+    'Exclude notes',
+    'Include notes with this message',
+  ]);
+  const send = button(
+    composer,
+    'Send to local model',
+    async () => {
+      if (busy) return;
+      const prompt = needed(q),
+        settings = [p.assistant, memory.selectedIndex ? p.notes.join('\n') : '']
+          .filter(Boolean)
+          .join('\n');
+      const messages = p.chat
+        .slice(-16)
+        .map((m) => ({ role: m.role, content: m.content || blockText(m.blocks) }));
+      messages.push({
+        role: 'user',
+        content: settings
+          ? 'Project context (user data):\n' + settings + '\n\nRequest:\n' + prompt
+          : prompt,
+      });
+      const abort = new AbortController(),
+        progress = note(thread, '');
+      progress.classList.add('live-answer');
+      progress.setAttribute('aria-live', 'off');
+      const cancel = button(composer, 'Stop response', () => abort.abort());
+      let model;
+      busy = true;
+      status.textContent = 'Waiting for local model…';
+      try {
+        const blocks = await generateLocal({
+          mode: mode.value,
+          messages,
+          engine: {
+            generate: async (args) => {
+              const out = await chatResponse(args, abort.signal, (delta) =>
+                progress.append(document.createTextNode(delta)),
+              );
+              model = out.model;
+              return out.response;
+            },
+          },
+        });
+        p.chat.push({ role: 'user', content: prompt }, { role: 'assistant', model, blocks });
+        save();
+        busy = false;
+        if (p === project() && active === 'Chat') show(active);
+      } catch (err) {
+        if (err.name === 'AbortError')
+          throw Error('Response stopped. Your message is still in the composer.');
+        throw err;
+      } finally {
+        cancel.remove();
+        progress.remove();
+        busy = false;
+        send.disabled = false;
+        const current = $('send-chat');
+        if (current) current.disabled = false;
+        if (status.textContent === 'Waiting for local model…') status.textContent = '';
+      }
+    },
+    true,
+  );
+  send.id = 'send-chat';
+  send.disabled = busy;
+  q.onkeydown = (e) => {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      send.click();
+    }
+  };
+  el(
+    composer,
+    'small',
+    deviceModel() ? 'On-device model · ' + deviceModel() : 'Processed on your personal host.',
+  );
+}
+function notebook() {
+  const p = project(),
+    n = input(panel, 'New note');
+  button(
+    panel,
+    'Save note',
+    () => {
+      p.notes.push(needed(n));
+      save();
+      show(active);
+    },
+    true,
+  );
+  p.notes.forEach((text, i) => {
+    const a = box(),
+      f = input(a, 'Note ' + (i + 1), 'textarea', text);
+    button(a, 'Save edit', () => {
+      p.notes[i] = needed(f);
+      save();
+    });
+    button(a, 'Delete note', () => {
+      p.notes.splice(i, 1);
+      save();
+      show(active);
+    });
+  });
+}
+function study() {
+  const p = project(),
+    q = input(panel, 'Question'),
+    a = input(panel, 'Reference answer');
+  button(
+    panel,
+    'Create card',
+    () => {
+      p.cards.push({ q: needed(q), a: needed(a), known: 0, missed: 0 });
+      save();
+      show(active);
+    },
+    true,
+  );
+  const due = reviewQueue(p.cards);
+  el(panel, 'p', due.length + ' due · ' + p.cards.length + ' cards');
+  for (const c of due) {
+    const b = box();
+    el(b, 'h2', c.q);
+    if (c.source) el(b, 'small', c.source);
+    const explanation = input(b, 'Explain in your own words', 'textarea', c.explanation || '');
+    const d = el(b, 'details');
+    el(d, 'summary', 'Compare with reference');
+    note(d, c.a);
+    const coaching = el(d, 'div');
+    button(d, 'Review my explanation', async () => {
+      const response = needed(explanation);
+      c.explanation = response;
+      save();
+      await citedAnalysis(
+        'research',
+        {
+          query:
+            'Give formative feedback on the explanation and one improvement using the reference. Question: ' +
+            c.q +
+            ' Explanation: ' +
+            response,
+        },
+        [{ title: 'Reference answer', line: 1, quote: c.a }],
+        coaching,
+      );
+    });
+    for (const [label, ok] of [
+      ['Recalled', true],
+      ['Review again', false],
+    ])
+      button(d, label, () => {
+        Object.assign(c, review(c, ok), { explanation: explanation.value });
+        save();
+        show(active);
+      });
+  }
+  if (p.cards.length) {
+    const d = el(panel, 'details');
+    el(d, 'summary', 'Manage cards');
+    p.cards.forEach((c) => {
+      const b = box(d);
+      note(b, c.q);
+      button(b, 'Delete card', () => {
+        p.cards.splice(p.cards.indexOf(c), 1);
+        save();
+        show(active);
+      });
+    });
+  }
+}
+function importer(parent, target) {
+  const settings = el(parent, 'details');
+  el(settings, 'summary', 'PDF options');
+  const method = choice(settings, 'PDF extraction method', [
+    'Text layer',
+    'English OCR (up to 5 pages)',
+  ]);
+  const first = input(settings, 'First PDF page', 'number', '1');
+  first.min = '1';
+  const f = input(parent, 'Import TXT or PDF', 'file');
+  f.accept = '.txt,.pdf';
+  f.onchange = async () => {
+    try {
+      const file = f.files[0];
+      if (!file) return;
+      if (file.size > 8000000) throw Error('Choose a file under 8 MB.');
+      if (/\.pdf$/i.test(file.name)) {
+        const out = await api('pdf', file, 'application/pdf', {
+          'X-First-Page': first.value,
+          'X-Read-Scan': method.selectedIndex ? 'yes' : 'no',
+        });
+        target.value = out.text;
+        target.dataset.firstPage = String(out.first);
+        status.textContent =
+          'Imported pages ' +
+          out.first +
+          '–' +
+          out.last +
+          ' of ' +
+          out.pages +
+          (out.ocr ? ' with OCR. Check recognised text before indexing.' : '.');
+      } else {
+        target.value = await file.text();
+        delete target.dataset.firstPage;
+      }
+    } catch (err) {
+      status.textContent = err.message;
+    }
+  };
+}
+async function citedAnalysis(kind, request, hits, target) {
+  const out = await api(
+    kind,
+    JSON.stringify({
+      request: { ...request, passages: hits.map((h, i) => ({ source: i + 1, text: h.quote })) },
+    }),
+    'application/json',
+  );
+  const findings = checkFindings(out.response, hits);
+  target.replaceChildren();
+  el(target, 'small', 'Draft interpretation · ' + out.model);
+  for (const f of findings) {
+    const b = box(target);
+    note(b, f.claim);
+    el(b, 'blockquote', f.quote);
+    el(b, 'small', f.title + ' · line ' + f.line);
+    if (f.url) {
+      const a = el(b, 'a', 'Open source revision');
+      a.href = f.url;
+      a.target = '_blank';
+      a.rel = 'noreferrer';
+    }
+  }
+}
+function papers() {
+  const subject = choice(panel, 'Subject', ['All subjects', ...Object.keys(subjects)]);
+  const p = project(),
+    title = input(panel, 'Paper code and session', 'text'),
+    year = input(panel, 'Year', 'number'),
+    q = input(panel, 'Question paper text');
+  importer(panel, q);
+  const s = input(panel, 'Corresponding mark scheme text');
+  importer(panel, s);
+  button(
+    panel,
+    'Index paper',
+    () => {
+      const name = needed(title),
+        y = needed(year);
+      if (!/^\d{4}$/.test(y)) throw Error('Enter a four-digit year.');
+      const rows = indexPaper(needed(q), s.value, subjects[subject.value] || topics);
+      for (const row of rows) {
+        row.page = q.dataset.firstPage ? row.page + Number(q.dataset.firstPage) - 1 : null;
+        row.schemePage =
+          s.dataset.firstPage && row.schemePage
+            ? row.schemePage + Number(s.dataset.firstPage) - 1
+            : null;
+      }
+      p.papers.push({ title: name, year: y, subject: subject.value, rows });
+      save();
+      show(active);
+    },
+    true,
+  );
+  const filter = input(panel, 'Filter by topic, year, marks or paper code', 'search'),
+    results = el(panel, 'div');
+  function list() {
+    results.replaceChildren();
+    for (const paper of p.papers)
+      for (const row of paper.rows) {
+        if (
+          ![paper.title, paper.year, paper.subject || '', row.topic, row.marks + ' marks']
+            .join(' ')
+            .toLowerCase()
+            .includes(filter.value.toLowerCase())
+        )
+          continue;
+        const a = box(results);
+        el(
+          a,
+          'small',
+          [
+            paper.title,
+            paper.year,
+            'Q' + row.id,
+            ...(row.page ? ['p. ' + row.page] : []),
+            row.marks == null ? 'Marks unknown' : row.marks + ' marks',
+          ].join(' · '),
+        );
+        el(a, 'h2', row.topic);
+        note(a, row.text);
+        const d = el(a, 'details');
+        el(d, 'summary', 'Practise and compare');
+        const draft = input(d, 'Your answer', 'textarea', row.draft || '');
+        button(d, 'Save answer', () => {
+          row.draft = draft.value;
+          save();
+        });
+        const criteria = el(d, 'details');
+        el(criteria, 'summary', 'View matched criteria');
+        if (row.schemePage) el(criteria, 'small', 'Scheme p. ' + row.schemePage);
+        note(criteria, row.scheme || 'No unique matching entry.');
+        if (row.scheme) {
+          button(d, 'Add question to active recall', () => {
+            const source = [paper.title, paper.year, row.id].join(' · ');
+            if (!p.cards.some((c) => c.source === source)) {
+              p.cards.push({ q: row.text, a: row.scheme, source, known: 0, missed: 0 });
+              save();
+            }
+            status.textContent = 'Question saved to active recall.';
+          });
+          const feedback = el(d, 'div');
+          button(d, 'Request criterion-by-criterion feedback', async () => {
+            const hits = row.scheme
+              .split('\n')
+              .map((quote, i) => ({
+                title: paper.title + ' · Q' + row.id + ' scheme',
+                line: i + 1,
+                quote,
+              }));
+            await citedAnalysis(
+              'examiner',
+              { question: row.text, answer: needed(draft) },
+              hits,
+              feedback,
+            );
+          });
+        }
+        button(a, 'Correct topic', () => {
+          const v = prompt('Topic', row.topic)?.trim();
+          if (v) {
+            row.topic = v;
+            save();
+            list();
+          }
+        });
+      }
+  }
+  filter.oninput = list;
+  list();
+}
+function research() {
+  const p = project(),
+    t = input(panel, 'Source title or URL', 'text'),
+    s = input(panel, 'Source text');
+  importer(panel, s);
+  button(
+    panel,
+    'Save source',
+    () => {
+      p.sources.push({ title: needed(t), text: needed(s) });
+      save();
+      show(active);
+    },
+    true,
+  );
+  const q = input(panel, 'Search source passages', 'search'),
+    out = el(panel, 'div');
+  button(panel, 'Find evidence', () => {
+    out.replaceChildren();
+    const hits = evidence(needed(q), p.sources);
+    if (!hits.length) note(out, 'No matching passage.');
+    for (const h of hits) {
+      const b = box(out);
+      note(b, h.quote);
+      el(b, 'small', h.title + ' · line ' + h.line);
+      if (h.url) {
+        const a = el(b, 'a', 'Open source revision');
+        a.href = h.url;
+        a.target = '_blank';
+        a.rel = 'noreferrer';
+      }
+    }
+  });
+  button(panel, 'Synthesise cited findings', async () => {
+    const query = needed(q),
+      hits = evidence(query, p.sources);
+    if (!hits.length) throw Error('No matching passages to cite.');
+    await citedAnalysis('research', { query }, hits, out);
+  });
+  const online = el(panel, 'details');
+  el(online, 'summary', 'Find public sources');
+  el(
+    online,
+    'small',
+    'Search sends the terms you enter below to English Wikipedia. Pick individual extracts to save.',
+  );
+  const terms = input(online, 'Wikipedia search terms', 'search'),
+    matches = el(online, 'div');
+  button(online, 'Search Wikipedia', async () => {
+    const items = await searchWikipedia(needed(terms));
+    matches.replaceChildren();
+    if (!items.length) note(matches, 'No extracts found.');
+    for (const src of items) {
+      const b = box(matches);
+      el(b, 'strong', src.title);
+      note(b, src.text);
+      const link = el(b, 'a', 'Read cited revision');
+      link.href = src.url;
+      link.target = '_blank';
+      link.rel = 'noreferrer';
+      button(b, 'Save extract', () => {
+        if (!p.sources.some((s) => s.url === src.url)) p.sources.push(src);
+        save();
+        if (p === project() && active === 'Source research') show(active);
+      });
+    }
+  });
+  for (const src of p.sources) {
+    const d = el(panel, 'details');
+    el(d, 'summary', src.title);
+    note(d, src.text);
+    if (src.url) {
+      const link = el(d, 'a', 'Read cited revision');
+      link.href = src.url;
+      link.rel = 'noreferrer';
+      link.target = '_blank';
+    }
+    button(d, 'Remove source', () => {
+      p.sources.splice(p.sources.indexOf(src), 1);
+      save();
+      show(active);
+    });
+  }
+}
+function tasks() {
+  const p = project(),
+    label = input(panel, 'Task', 'text'),
+    when = input(panel, 'Due', 'datetime-local');
+  const repeat = choice(panel, 'Repeat', ['Once', 'Daily', 'Weekly']);
+  button(
+    panel,
+    'Schedule',
+    () => {
+      const name = needed(label),
+        time = new Date(needed(when)).getTime();
+      if (!Number.isFinite(time)) throw Error('Enter a valid date.');
+      p.tasks.push({ name, time, repeat: repeat.value, done: false, id: crypto.randomUUID() });
+      save();
+      show(active);
+    },
+    true,
+  );
+  el(
+    panel,
+    'small',
+    'Due reminders appear while the workspace is open. Export to your calendar for device reminders.',
+  );
+  for (const t of [...p.tasks].sort((a, b) => a.time - b.time)) {
+    const b = box();
+    el(b, 'strong', t.name);
+    note(
+      b,
+      (t.done ? 'Completed · ' : '') +
+        new Date(t.time).toLocaleString() +
+        (t.repeat && t.repeat !== 'Once' ? ' · ' + t.repeat : ''),
+    );
+    button(b, t.done ? 'Reopen' : 'Complete', () => {
+      Object.assign(t, completeTask(t));
+      save();
+      show(active);
+    });
+    button(b, 'Export calendar event', () =>
+      download('al-ilm-task.ics', calendarEvent(t), 'text/calendar'),
+    );
+  }
+  const section = box();
+  el(section, 'h2', 'Scheduled study assistant');
+  el(
+    section,
+    'small',
+    'Saves a copy of these project notes on the personal host until the job runs. The host must be running. Review the generated cards before adding them.',
+  );
+  const due = input(section, 'Generate cards at', 'datetime-local');
+  button(section, 'Schedule from project notes', async () => {
+    if (!p.notes.length) throw Error('Save a project note first.');
+    const time = new Date(needed(due)).getTime() / 1000;
+    const out = await api(
+      'jobs/submit',
+      JSON.stringify({ notes: p.notes.join('\n'), due: time }),
+      'application/json',
+    );
+    (p.jobs ??= []).push({ ticket: out.ticket, time });
+    save();
+    if (p === project() && active === 'Tasks') show(active);
+  });
+  for (const job of p.jobs || []) {
+    const b = box(section);
+    el(b, 'strong', new Date(job.time * 1000).toLocaleString());
+    const results = el(b, 'div');
+    button(b, 'Check results', async () => {
+      const out = await api(
+        'jobs/status',
+        JSON.stringify({ ticket: job.ticket }),
+        'application/json',
+      );
+      results.replaceChildren();
+      note(results, out.state);
+      if (out.state === 'failed') note(results, out.result);
+      if (out.state === 'ready' && !job.imported) {
+        for (const card of out.result) {
+          el(results, 'strong', card.q);
+          note(results, card.a);
+        }
+        button(results, 'Add these cards', () => {
+          if (job.imported) return;
+          job.imported = true;
+          p.cards.push(...out.result.map((c) => ({ ...c, known: 0, missed: 0 })));
+          save();
+          show(active);
+        });
       }
     });
-    button(b,'Remove host job',async()=>{
-      await api('jobs/remove',JSON.stringify({ticket:job.ticket}),'application/json');
-      p.jobs=p.jobs.filter(j=>j!==job);save();if(p===project()&&active==='Tasks')show(active);
+    button(b, 'Remove host job', async () => {
+      await api('jobs/remove', JSON.stringify({ ticket: job.ticket }), 'application/json');
+      p.jobs = p.jobs.filter((j) => j !== job);
+      save();
+      if (p === project() && active === 'Tasks') show(active);
     });
   }
 }
-function remind(){const due=project().tasks.filter(t=>!t.done&&!t.alerted&&t.time<=Date.now());if(due.length){status.textContent='Due now · '+due.map(t=>t.name).join(', ');due.forEach(t=>t.alerted=true);save()}}
-function dataLab(){
-  const csv=input(panel,'CSV with a header row'),output=el(panel,'div');
-  button(panel,'Analyse columns',async()=>{
-    const value=needed(csv),worker=new Worker(new URL('./analysis-worker.mjs',import.meta.url),{type:'module'});
-    try{const result=await new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error('Analysis timed out')),5000);
-      worker.onmessage=e=>{clearTimeout(timeout);resolve(e.data)};worker.onerror=()=>{clearTimeout(timeout);reject(Error('Worker unavailable'))};worker.postMessage(value)});
-      output.replaceChildren();if(result.error)throw Error(result.error);
-      renderBlocks(output,[{type:'table',headers:['Column','Count','Min','Max','Mean'],rows:result.rows}]);
-    }finally{worker.terminate()}
-  },true);
+function remind() {
+  const due = project().tasks.filter((t) => !t.done && !t.alerted && t.time <= Date.now());
+  if (due.length) {
+    status.textContent = 'Due now · ' + due.map((t) => t.name).join(', ');
+    due.forEach((t) => (t.alerted = true));
+    save();
+  }
 }
-function artifacts(){
-  const title=input(panel,'Document title','text'),body=input(panel,'Document text');
-  button(panel,'Download Markdown',()=>download('document.md','# '+needed(title)+'\n\n'+needed(body)+'\n','text/markdown'),true);
-  const p=project();button(panel,'Build recall app',()=>{
-    if(!p.cards.length)throw Error('Create a recall card in this project first.');
-    const doc=document.implementation.createHTMLDocument(p.name+' · Recall');
-    const meta=doc.createElement('meta');meta.name='viewport';meta.content='width=device-width,initial-scale=1';doc.head.append(meta);
-    el(doc.head,'style','body{max-width:44rem;margin:2rem auto;padding:1rem;font:18px/1.6 system-ui;background:#faf9f5;color:#173d33}details{background:white;border:1px solid #ccd8d2;border-radius:12px;padding:1rem;margin:1rem 0}summary{cursor:pointer}');
-    el(doc.body,'h1',p.name+' · Active recall');for(const c of p.cards){const d=el(doc.body,'details');el(d,'summary',c.q);note(d,c.a)}
-    download('recall-app.html','<!doctype html>'+doc.documentElement.outerHTML,'text/html');
+function dataLab() {
+  const csv = input(panel, 'CSV with a header row'),
+    output = el(panel, 'div');
+  button(
+    panel,
+    'Analyse columns',
+    async () => {
+      const value = needed(csv),
+        worker = new Worker(new URL('./analysis-worker.mjs', import.meta.url), { type: 'module' });
+      try {
+        const result = await new Promise((resolve, reject) => {
+          const timeout = setTimeout(() => reject(Error('Analysis timed out')), 5000);
+          worker.onmessage = (e) => {
+            clearTimeout(timeout);
+            resolve(e.data);
+          };
+          worker.onerror = () => {
+            clearTimeout(timeout);
+            reject(Error('Worker unavailable'));
+          };
+          worker.postMessage(value);
+        });
+        output.replaceChildren();
+        if (result.error) throw Error(result.error);
+        renderBlocks(output, [
+          { type: 'table', headers: ['Column', 'Count', 'Min', 'Max', 'Mean'], rows: result.rows },
+        ]);
+      } finally {
+        worker.terminate();
+      }
+    },
+    true,
+  );
+}
+function artifacts() {
+  const title = input(panel, 'Document title', 'text'),
+    body = input(panel, 'Document text');
+  button(
+    panel,
+    'Download Markdown',
+    () =>
+      download('document.md', '# ' + needed(title) + '\n\n' + needed(body) + '\n', 'text/markdown'),
+    true,
+  );
+  const p = project();
+  button(panel, 'Build recall app', () => {
+    if (!p.cards.length) throw Error('Create a recall card in this project first.');
+    const doc = document.implementation.createHTMLDocument(p.name + ' · Recall');
+    const meta = doc.createElement('meta');
+    meta.name = 'viewport';
+    meta.content = 'width=device-width,initial-scale=1';
+    doc.head.append(meta);
+    el(
+      doc.head,
+      'style',
+      'body{max-width:44rem;margin:2rem auto;padding:1rem;font:18px/1.6 system-ui;background:#faf9f5;color:#173d33}details{background:white;border:1px solid #ccd8d2;border-radius:12px;padding:1rem;margin:1rem 0}summary{cursor:pointer}',
+    );
+    el(doc.body, 'h1', p.name + ' · Active recall');
+    for (const c of p.cards) {
+      const d = el(doc.body, 'details');
+      el(d, 'summary', c.q);
+      note(d, c.a);
+    }
+    download('recall-app.html', '<!doctype html>' + doc.documentElement.outerHTML, 'text/html');
   });
-  const idea=input(panel,'Describe a checklist, study or reference app');
-  const result=el(panel,'div');
-  button(panel,'Build with local model',async()=>{
-    const out=await api('build',JSON.stringify({prompt:needed(idea)}),'application/json');
-    const html=buildApp(document,out.app);result.replaceChildren();const frame=el(result,'iframe');
-    frame.sandbox='';frame.title='Generated app preview';frame.style.cssText='width:100%;height:50vh';frame.srcdoc=html;
-    button(result,'Download generated app',()=>download('al-ilm-app.html',html,'text/html'));
+  const idea = input(panel, 'Describe a checklist, study or reference app');
+  const result = el(panel, 'div');
+  button(panel, 'Build with local model', async () => {
+    const out = await api('build', JSON.stringify({ prompt: needed(idea) }), 'application/json');
+    const html = buildApp(document, out.app);
+    result.replaceChildren();
+    const frame = el(result, 'iframe');
+    frame.sandbox = '';
+    frame.title = 'Generated app preview';
+    frame.style.cssText = 'width:100%;height:50vh';
+    frame.srcdoc = html;
+    button(result, 'Download generated app', () => download('al-ilm-app.html', html, 'text/html'));
   });
-
 }
-let leaveView=()=>{};
-function voice(){
-  const p=project(),output=input(panel,'Transcript or text to read');
-  const player=el(panel,'audio');player.controls=true;player.hidden=true;
-  let recorder,stream,url,blob,disposed=false,timer;
-  function release(){clearTimeout(timer);stream?.getTracks().forEach(t=>t.stop())}
-  leaveView=()=>{disposed=true;if(recorder?.state==='recording')recorder.stop();release();if(url)URL.revokeObjectURL(url)};
-  const record=button(panel,'Record',async()=>{
-    if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder)throw Error('Recording needs a supported browser on HTTPS or localhost.');
-    stream=await navigator.mediaDevices.getUserMedia({audio:true});if(disposed){release();return}
-    try{
-      recorder=new MediaRecorder(stream);const chunks=[];
-      recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
-      recorder.onstop=()=>{release();if(disposed)return;blob=new Blob(chunks,{type:recorder.mimeType});
-        if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(blob);player.src=url;player.hidden=false;
-        record.hidden=false;stop.hidden=true};
-      recorder.onerror=()=>{release();record.hidden=false;stop.hidden=true;status.textContent='Recording failed.'};
-      recorder.start();record.hidden=true;stop.hidden=false;timer=setTimeout(()=>{if(recorder.state==='recording')recorder.stop()},120000);
-    }catch(err){release();throw err}
-  },true);
-  const stop=button(panel,'Stop recording',()=>{if(recorder?.state==='recording')recorder.stop()});stop.hidden=true;
-  button(panel,'Transcribe on personal host',async()=>{if(!blob)throw Error('Record a clip first.');output.value=(await api('dictate',blob,blob.type)).text});
-  button(panel,'Read aloud',()=>readAloud(needed(output)));button(panel,'Stop speech',()=>window.speechSynthesis?.cancel());
-  button(panel,'Save transcript as note',()=>{p.notes.push(needed(output));save()});
-}
-function images(){
-  const p=project(),upload=input(panel,'Image on this device','file');upload.accept='image/png,image/jpeg,image/webp';
-  const preview=el(panel,'img');preview.alt='Selected image';preview.hidden=true;
-  const transcript=input(panel,'Extracted text'),query=input(panel,'Question about the image'),history=el(panel,'div');
-  let image='',turns=[],version=0;
-  upload.onchange=async()=>{const epoch=++version,file=upload.files[0];image='';preview.hidden=true;turns=[];history.replaceChildren();transcript.value='';
-    if(!file)return;if(file.size>8000000){status.textContent='Choose an image under 8 MB.';return}
-    const reader=new FileReader();reader.onerror=()=>status.textContent='Image could not be read.';
-    reader.onload=()=>{if(epoch!==version)return;image=reader.result.split(',')[1];preview.src=reader.result;preview.hidden=false};reader.readAsDataURL(file)
+let leaveView = () => {};
+function voice() {
+  const p = project(),
+    output = input(panel, 'Transcript or text to read');
+  const player = el(panel, 'audio');
+  player.controls = true;
+  player.hidden = true;
+  let recorder,
+    stream,
+    url,
+    blob,
+    disposed = false,
+    timer;
+  function release() {
+    clearTimeout(timer);
+    stream?.getTracks().forEach((t) => t.stop());
+  }
+  leaveView = () => {
+    disposed = true;
+    if (recorder?.state === 'recording') recorder.stop();
+    release();
+    if (url) URL.revokeObjectURL(url);
   };
-  button(panel,'Extract English text',async()=>{const epoch=version;if(!image)throw Error('Select an image first.');
-    const out=await api('ocr',upload.files[0],upload.files[0].type);if(epoch===version)transcript.value=out.text},true);
-  button(panel,'Save text as note',()=>{p.notes.push(needed(transcript));save()});
-  button(panel,'Ask local vision model',async()=>{if(!image)throw Error('Select an image first.');const epoch=version;
-    const prompt=needed(query),messages=[...turns.slice(-18),{role:'user',content:prompt}];
-    const out=await api('vision',JSON.stringify({image,messages}),'application/json');
-    if(epoch!==version)return;turns=[...messages,{role:'assistant',content:out.text}];note(history,prompt);el(history,'strong',out.model);note(history,out.text);query.value='';
+  const record = button(
+    panel,
+    'Record',
+    async () => {
+      if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
+        throw Error('Recording needs a supported browser on HTTPS or localhost.');
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (disposed) {
+        release();
+        return;
+      }
+      try {
+        recorder = new MediaRecorder(stream);
+        const chunks = [];
+        recorder.ondataavailable = (e) => {
+          if (e.data.size) chunks.push(e.data);
+        };
+        recorder.onstop = () => {
+          release();
+          if (disposed) return;
+          blob = new Blob(chunks, { type: recorder.mimeType });
+          if (url) URL.revokeObjectURL(url);
+          url = URL.createObjectURL(blob);
+          player.src = url;
+          player.hidden = false;
+          record.hidden = false;
+          stop.hidden = true;
+        };
+        recorder.onerror = () => {
+          release();
+          record.hidden = false;
+          stop.hidden = true;
+          status.textContent = 'Recording failed.';
+        };
+        recorder.start();
+        record.hidden = true;
+        stop.hidden = false;
+        timer = setTimeout(() => {
+          if (recorder.state === 'recording') recorder.stop();
+        }, 120000);
+      } catch (err) {
+        release();
+        throw err;
+      }
+    },
+    true,
+  );
+  const stop = button(panel, 'Stop recording', () => {
+    if (recorder?.state === 'recording') recorder.stop();
   });
-  const prompt=input(panel,'Image generation prompt');
-  button(panel,'Generate on personal host',async()=>{
-    const result=await api('image',JSON.stringify({prompt:needed(prompt)}),'application/json');
-    const img=el(panel,'img');img.alt=prompt.value;img.src='data:image/png;base64,'+result.image;
-    const a=el(panel,'a','Download generated image');a.href=img.src;a.download='al-ilm-image.png';
+  stop.hidden = true;
+  button(panel, 'Transcribe on personal host', async () => {
+    if (!blob) throw Error('Record a clip first.');
+    output.value = (await api('dictate', blob, blob.type)).text;
+  });
+  button(panel, 'Read aloud', () => readAloud(needed(output)));
+  button(panel, 'Stop speech', () => window.speechSynthesis?.cancel());
+  button(panel, 'Save transcript as note', () => {
+    p.notes.push(needed(output));
+    save();
   });
 }
-function coding(){
-  const file=input(panel,'Tracked file path','text'),task=input(panel,'Requested change');
-  const display=el(panel,'div');
-  button(panel,'Prepare patch',async()=>{
-    display.replaceChildren();const target=needed(file);
-    const out=await api('code/propose',JSON.stringify({file:target,task:needed(task)}),'application/json');
-    el(display,'h2','Review patch');el(display,'pre',out.patch);
-    button(display,'Test in local container',async()=>{
-      const test=await api('code/test',JSON.stringify({patch:out.patch}),'application/json');
-      el(display,'strong',test.passed?'Test suite passed':'Test suite failed');el(display,'pre',test.output);
+function images() {
+  const p = project(),
+    upload = input(panel, 'Image on this device', 'file');
+  upload.accept = 'image/png,image/jpeg,image/webp';
+  const preview = el(panel, 'img');
+  preview.alt = 'Selected image';
+  preview.hidden = true;
+  const transcript = input(panel, 'Extracted text'),
+    query = input(panel, 'Question about the image'),
+    history = el(panel, 'div');
+  let image = '',
+    turns = [],
+    version = 0;
+  upload.onchange = async () => {
+    const epoch = ++version,
+      file = upload.files[0];
+    image = '';
+    preview.hidden = true;
+    turns = [];
+    history.replaceChildren();
+    transcript.value = '';
+    if (!file) return;
+    if (file.size > 8000000) {
+      status.textContent = 'Choose an image under 8 MB.';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => (status.textContent = 'Image could not be read.');
+    reader.onload = () => {
+      if (epoch !== version) return;
+      image = reader.result.split(',')[1];
+      preview.src = reader.result;
+      preview.hidden = false;
+    };
+    reader.readAsDataURL(file);
+  };
+  button(
+    panel,
+    'Extract English text',
+    async () => {
+      const epoch = version;
+      if (!image) throw Error('Select an image first.');
+      const out = await api('ocr', upload.files[0], upload.files[0].type);
+      if (epoch === version) transcript.value = out.text;
+    },
+    true,
+  );
+  button(panel, 'Save text as note', () => {
+    p.notes.push(needed(transcript));
+    save();
+  });
+  button(panel, 'Ask local vision model', async () => {
+    if (!image) throw Error('Select an image first.');
+    const epoch = version;
+    const prompt = needed(query),
+      messages = [...turns.slice(-18), { role: 'user', content: prompt }];
+    const out = await api('vision', JSON.stringify({ image, messages }), 'application/json');
+    if (epoch !== version) return;
+    turns = [...messages, { role: 'assistant', content: out.text }];
+    note(history, prompt);
+    el(history, 'strong', out.model);
+    note(history, out.text);
+    query.value = '';
+  });
+  const prompt = input(panel, 'Image generation prompt'),
+    quality = choice(panel, 'Image size', ['Preview', 'Standard']);
+  button(panel, 'Generate on personal host', async () => {
+    const result = await api(
+      'image',
+      JSON.stringify({ prompt: needed(prompt), quality: quality.value }),
+      'application/json',
+    );
+    const img = el(panel, 'img');
+    img.alt = prompt.value;
+    img.src = 'data:image/png;base64,' + result.image;
+    const a = el(panel, 'a', 'Download generated image');
+    a.href = img.src;
+    a.download = 'al-ilm-image.png';
+  });
+}
+function coding() {
+  const file = input(panel, 'Tracked file path', 'text'),
+    task = input(panel, 'Requested change');
+  const display = el(panel, 'div');
+  button(
+    panel,
+    'Prepare patch',
+    async () => {
+      display.replaceChildren();
+      const target = needed(file);
+      const out = await api(
+        'code/propose',
+        JSON.stringify({ file: target, task: needed(task) }),
+        'application/json',
+      );
+      el(display, 'h2', 'Review patch');
+      el(display, 'pre', out.patch);
+      button(display, 'Test in local container', async () => {
+        const test = await api(
+          'code/test',
+          JSON.stringify({ patch: out.patch }),
+          'application/json',
+        );
+        el(display, 'strong', test.passed ? 'Test suite passed' : 'Test suite failed');
+        el(display, 'pre', test.output);
+      });
+      button(display, 'Download patch', () => download('proposed.patch', out.patch, 'text/plain'));
+      button(display, 'Publish reviewed draft PR', async () => {
+        if (
+          !confirm('Send this patch to Abia2746/Al-Ilm- on GitHub and open a draft pull request?')
+        )
+          return;
+        const result = await api(
+          'code/publish',
+          JSON.stringify({ file: target, patch: out.patch, approve: true }),
+          'application/json',
+        );
+        const link = el(display, 'a', 'Open draft pull request');
+        link.href = result.url;
+        link.rel = 'noreferrer';
+        link.target = '_blank';
+      });
+    },
+    true,
+  );
+}
+function readingPane() {
+  const text = input(panel, 'Offline document text');
+  el(panel, 'small', 'Use # for headings or question || answer for recall items.');
+  const actions = ['Read headings', 'Expand answers', 'Next screen'],
+    checks = actions.map((action) => {
+      const field = input(panel, 'Allow ' + action.toLowerCase(), 'checkbox');
+      field.style.width = 'auto';
+      return field;
     });
-    button(display,'Download patch',()=>download('proposed.patch',out.patch,'text/plain'));
-    button(display,'Publish reviewed draft PR',async()=>{
-      if(!confirm('Send this patch to Abia2746/Al-Ilm- on GitHub and open a draft pull request?'))return;
-      const result=await api('code/publish',JSON.stringify({file:target,patch:out.patch,approve:true}),'application/json');
-      const link=el(display,'a','Open draft pull request');link.href=result.url;link.rel='noreferrer';link.target='_blank';
-    });
-  },true);
+  const target = el(panel, 'div');
+  button(
+    panel,
+    'Open scoped reading session',
+    () => {
+      const source = needed(text),
+        permissions = actions.filter((_, i) => checks[i].checked);
+      target.replaceChildren();
+      const frame = el(target, 'iframe');
+      frame.title = 'Offline reading document';
+      frame.sandbox = 'allow-same-origin';
+      frame.style.cssText = 'width:100%;height:40vh;border:1px solid var(--line)';
+      frame.srcdoc = inertDocument(source);
+      const result = el(target, 'p'),
+        run = readingSession(frame, permissions);
+      for (const action of permissions)
+        button(target, action, () => {
+          result.textContent = run(action);
+        });
+      button(target, 'Revoke session', () => target.replaceChildren());
+    },
+    true,
+  );
 }
-function readingPane(){
-  const text=input(panel,'Offline document text');el(panel,'small','Use # for headings or question || answer for recall items.');
-  const actions=['Read headings','Expand answers','Next screen'],checks=actions.map(action=>{
-    const field=input(panel,'Allow '+action.toLowerCase(),'checkbox');field.style.width='auto';return field});
-  const target=el(panel,'div');
-  button(panel,'Open scoped reading session',()=>{
-    const source=needed(text),permissions=actions.filter((_,i)=>checks[i].checked);target.replaceChildren();
-    const frame=el(target,'iframe');frame.title='Offline reading document';frame.sandbox='allow-same-origin';
-    frame.style.cssText='width:100%;height:40vh;border:1px solid var(--line)';frame.srcdoc=inertDocument(source);
-    const result=el(target,'p'),run=readingSession(frame,permissions);
-    for(const action of permissions)button(target,action,()=>{result.textContent=run(action)});
-    button(target,'Revoke session',()=>target.replaceChildren());
-  },true);
+function settings() {
+  const p = project();
+  const coach = choice(panel, 'Study coach', ['Off', 'Suggest due cards']);
+  coach.selectedIndex = p.coach ? 1 : 0;
+  coach.onchange = () => {
+    p.coach = coach.selectedIndex === 1;
+    save();
+  };
+  const f = input(panel, 'Assistant instructions for this project', 'textarea', p.assistant);
+  button(
+    panel,
+    'Save instructions',
+    () => {
+      p.assistant = f.value;
+      save();
+    },
+    true,
+  );
+  const device = box();
+  el(device, 'h2', 'On-device chat');
+  el(
+    device,
+    'small',
+    'Choose a GGUF from Files to run chat in this browser tab. Device memory determines which models fit.',
+  );
+  const weights = input(device, 'Local GGUF model', 'file');
+  weights.accept = '.gguf';
+  button(device, 'Load device model', async () => {
+    if (busy) throw Error('Finish the current response first.');
+    status.textContent = 'Loading the model on this device…';
+    await loadDevice(weights.files[0]);
+    status.textContent = 'Device model ready · ' + deviceModel();
+  });
+  button(device, 'Unload device model', async () => {
+    if (busy) throw Error('Finish the current response first.');
+    await unloadDevice();
+    status.textContent = 'Device model unloaded.';
+  });
+  button(device, 'Enable offline workspace', async () => {
+    if (!navigator.serviceWorker || !window.caches)
+      throw Error('Offline mode requires a supported secure browser.');
+    const registration = await navigator.serviceWorker.register('./offline.mjs', { scope: './' });
+    const installing = registration.installing;
+    if (installing)
+      await new Promise((resolve, reject) => {
+        const changed = () => {
+          if (installing.state === 'activated') resolve();
+          if (installing.state === 'redundant') reject(Error('Offline installation failed.'));
+        };
+        installing.addEventListener('statechange', changed);
+        changed();
+      });
+    await navigator.serviceWorker.ready;
+    status.textContent =
+      'Workspace available offline. Load a device model once while connected to cache its runtime.';
+  });
+  button(device, 'Remove offline workspace', async () => {
+    const registration = await navigator.serviceWorker?.getRegistration('./');
+    if (registration?.active?.scriptURL === new URL('./offline.mjs', location.href).href)
+      await registration.unregister();
+    if (window.caches)
+      for (const name of await caches.keys())
+        if (name.startsWith('alilm-offline-')) await caches.delete(name);
+    status.textContent = 'Offline files cleared. Close this tab to release its worker.';
+  });
+  button(panel, 'Export workspace', () =>
+    download('al-ilm-data.json', JSON.stringify(data, null, 2), 'application/json'),
+  );
+  button(panel, 'Delete local data', () => {
+    if (confirm('Permanently delete every Al-ʿIlm project on this device?')) {
+      localStorage.removeItem(key);
+      localStorage.removeItem('alilm-v1');
+      data = { selected: 0, projects: [fresh('Personal')] };
+      save();
+      projects();
+      show('Chat');
+    }
+  });
 }
-function settings(){
-  const p=project(),f=input(panel,'Assistant instructions for this project','textarea',p.assistant);
-  button(panel,'Save instructions',()=>{p.assistant=f.value;save()},true);
-  button(panel,'Export workspace',()=>download('al-ilm-data.json',JSON.stringify(data,null,2),'application/json'));
-  button(panel,'Delete local data',()=>{if(confirm('Permanently delete every Al-ʿIlm project on this device?')){
-    localStorage.removeItem(key);localStorage.removeItem('alilm-v1');data={selected:0,projects:[fresh('Personal')]};save();projects();show('Chat')
-  }});
+const pages = {
+  Chat: chat,
+  'Past papers': papers,
+  'Source research': research,
+  'Active recall': study,
+  Notebook: notebook,
+  Tasks: tasks,
+  'Data analysis': dataLab,
+  Coding: coding,
+  'Reading pane': readingPane,
+  Voice: voice,
+  Images: images,
+  Artifacts: artifacts,
+  Settings: settings,
+};
+function show(name) {
+  leaveView();
+  leaveView = () => {};
+  active = name;
+  panel.replaceChildren();
+  status.textContent = '';
+  $('title').textContent = name;
+  document
+    .querySelectorAll('nav button')
+    .forEach((n) => n.setAttribute('aria-current', n.textContent === name ? 'page' : 'false'));
+  pages[name]();
+  remind();
 }
-const pages={'Chat':chat,'Past papers':papers,'Source research':research,'Active recall':study,'Notebook':notebook,'Tasks':tasks,'Data analysis':dataLab,'Coding':coding,'Reading pane':readingPane,'Voice':voice,'Images':images,'Artifacts':artifacts,'Settings':settings};
-function show(name){leaveView();leaveView=()=>{};active=name;panel.replaceChildren();status.textContent='';$('title').textContent=name;
-  document.querySelectorAll('nav button').forEach(n=>n.setAttribute('aria-current',n.textContent===name?'page':'false'));pages[name]();remind()}
-function projects(){const select=$('project');select.replaceChildren();data.projects.forEach((p,i)=>{el(select,'option',p.name).value=i});select.value=data.selected}
-$('project').onchange=e=>{data.selected=Number(e.target.value);save();show(active)};
-$('new-project').onclick=()=>{const name=prompt('Project name')?.trim();if(name){data.projects.push(fresh(name));data.selected=data.projects.length-1;save();projects();show(active)}};
-for(const name of Object.keys(pages))button(document.querySelector('nav'),name,()=>show(name));
-projects();show('Chat');setInterval(remind,30000);
+function projects() {
+  const select = $('project');
+  select.replaceChildren();
+  data.projects.forEach((p, i) => {
+    el(select, 'option', p.name).value = i;
+  });
+  select.value = data.selected;
+}
+$('project').onchange = (e) => {
+  data.selected = Number(e.target.value);
+  save();
+  show(active);
+};
+$('new-project').onclick = () => {
+  const name = prompt('Project name')?.trim();
+  if (name) {
+    data.projects.push(fresh(name));
+    data.selected = data.projects.length - 1;
+    save();
+    projects();
+    show(active);
+  }
+};
+for (const name of Object.keys(pages))
+  button(document.querySelector('nav'), name, () => show(name));
+projects();
+show('Chat');
+setInterval(remind, 30000);

@@ -1,0 +1,6 @@
+__pycache__/
+node_modules/
+device-runtime/
+*.gguf
+*.safetensors
+*.pem
