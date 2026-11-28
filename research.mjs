@@ -189,7 +189,7 @@ export function selectChatTools(prompt, hasAttachment=false) {
   const text=String(prompt).trim();
   const note=text.match(/^(?:please\s+)?(?:remember(?: that)?|save (?:a |this )?note(?: that)?|make a note that)\s+(.+)$/is);
   if(note && note[1].length<=4000)return {kind:'memory',value:note[1].trim()};
-  const url=/https?:\/\/[^\s<>]+/i.test(text);
+  const url=/https?:\/\/[^\s<>]+/i.test(text) || websiteURLs(text).length > 0;
   const web=/\b(?:search (?:the )?(?:web|internet|online)|look up|browse|find (?:online|sources|research|recent|current)|research|latest|up.to.date|current (?:news|price|prices|information|events))\b/i.test(text);
   const noWeb=/\b(?:do not|don't|never|without)\s+(?:search|browse|use the web|research online|look up)\b/i.test(text);
   const artifact=/^(?:please\s+)?(?:create|make|draft|write|generate|prepare)\s+(?:me\s+)?(?:an?\s+|the\s+)?(?:editable (?:document|page)|report|document|memo|essay|letter|study guide|presentation|powerpoint|word document|spreadsheet|excel workbook)\b/i.test(text);
@@ -217,7 +217,13 @@ export async function chatSearch(query, providers, rank) {
 }
 
 export function websiteURLs(prompt) {
-  return [...new Set((String(prompt).match(/https:\/\/[^\s<>"']+/gi)||[]).map(s=>s.replace(/[),.;!?]+$/,'')))].filter(s=>validSearchLink(s)).slice(0,3);
+  const text=String(prompt), explicit=text.match(/https:\/\/[^\s<>"']+/gi)||[];
+  // Treat a bare domain as a website only in a clear browsing request.
+  if(!explicit.length && /^(?:please\s+)?(?:read|check|visit|open|analyse|analyze|summarise|summarize|explore|navigate|browse)(?:\s+and\s+(?:analyse|analyze|summarise|summarize))?\s+(?:the\s+website\s+)?/i.test(text)){
+    const bare=text.match(/(?:^|\s)((?:www\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,24}(?:\/[^\s<>"']*)?)(?=\s|$|[,.!?])/gi)||[];
+    for(const domain of bare)explicit.push('https://'+domain.trim());
+  }
+  return [...new Set(explicit.map(s=>s.replace(/[),.;!?]+$/,'')))].filter(s=>validSearchLink(s)).slice(0,3);
 }
 export function aqaPaperPairs(links) {
   const groups=new Map();
