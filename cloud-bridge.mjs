@@ -14,22 +14,42 @@ addEventListener('message', (event) => {
   if (reply && pending?.id === reply.id) pending.resolve(reply);
 });
 post('streamlit:componentReady', { apiVersion: 1 });
+// Keep the iframe bounded: the conversation and tools own their scrolling.
+// Streamlit's outer page may be independently scrollable on iPad Safari.
+document.documentElement.classList.add('embedded-workspace');
+let lastHeight=0, resizePending=false;
 function sizeCanvas() {
-  let height = 600;
+  resizePending=false;
+  let available=window.innerHeight||600;
   try {
-    height = parent.visualViewport?.height || parent.innerHeight || height;
-  } catch {}
-  document.documentElement.style.setProperty('--app-height', Math.max(300, height - 96) + 'px');
+    if(parent!==window){
+      const viewport=parent.visualViewport;
+      const fullHeight=viewport?.height||parent.innerHeight||available;
+      // Account for the Streamlit header and the iframe's actual top offset.
+      // Clamp the offset so outer-page scrolling does not grow the iframe.
+      const frame=window.frameElement;
+      const top=frame?Math.max(0,frame.getBoundingClientRect().top-(viewport?.offsetTop||0)):64;
+      available=fullHeight-Math.min(top,140)-12;
+    }
+  } catch { /* Cross-origin fallback retains the iframe viewport. */ }
+  const next=Math.max(220,Math.floor(available));
+  if(next===lastHeight)return;
+  lastHeight=next;
+  document.documentElement.style.setProperty('--app-height',next+'px');
+  post('streamlit:setFrameHeight',{height:next});
 }
+function scheduleSize(){
+  if(resizePending)return;
+  resizePending=true;
+  requestAnimationFrame(sizeCanvas);
+}
+try{
+  parent.addEventListener('resize',scheduleSize);
+  parent.visualViewport?.addEventListener('resize',scheduleSize);
+  parent.visualViewport?.addEventListener('scroll',scheduleSize);
+}catch{}
+window.addEventListener('orientationchange',scheduleSize);
 sizeCanvas();
-try {
-  parent.visualViewport?.addEventListener('resize', sizeCanvas);
-} catch {}
-const height = () =>
-  post('streamlit:setFrameHeight', {
-    height: Math.ceil(document.body.getBoundingClientRect().height) + 20,
-  });
-new ResizeObserver(height).observe(document.body);
 async function request(path, body = '', headers = {}) {
   if (pending) throw Error('Wait for the current file operation to finish.');
   const id = crypto.randomUUID();
@@ -117,4 +137,4 @@ window.alIlmCloud = {
   },
 };
 await import('./workspace.mjs');
-height();
+scheduleSize();
