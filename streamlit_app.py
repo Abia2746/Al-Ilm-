@@ -70,7 +70,7 @@ if (
             import json
             from github_resume import resumable_connection
             body = request.get("body")
-            if not isinstance(body, str) or len(body) > 700000:
+            if not isinstance(body, str) or len(body) > 1600000:
                 raise ValueError("Invalid GitHub connection request.")
             result = {"json": resumable_connection(st.session_state, json.loads(body))}
         else:
