@@ -72,6 +72,12 @@ def prepare_runtime(dest):
 
 def dispatch(req):
     route = req["path"]
+    if route == "code/test-snippet":
+        from snippet_runner import run_cases
+        payload = req.get("body")
+        if not isinstance(payload, str) or len(payload) > 25000:
+            raise ValueError("Test request exceeds the size limit.")
+        return {"json": run_cases(json.loads(payload))}
     if route == "code/review":
         from source_change import prepare_source_change
         payload = req.get("body")
