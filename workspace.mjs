@@ -434,6 +434,10 @@ function chat() {
           note(sources, source.quote);
         }
       }
+      if(m.websiteLinks?.length){
+        const links=el(a,'details');el(links,'summary','Discovered links · choose a page to read');
+        for(const item of m.websiteLinks){if(!validSearchLink(item.url))continue;const line=el(links,'div');const anchor=el(line,'a',item.title);anchor.href=item.url;anchor.target='_blank';anchor.rel='noopener noreferrer';button(line,'Read in chat',()=>{const field=$('conversation').querySelector('.composer > textarea');if(!field)throw Error('Chat composer is unavailable.');field.value='Read and analyse '+item.url;field.dispatchEvent(new Event('input'));field.focus();});}
+      }
       if(m.paperPairs?.length && window.alIlmCloud?.readWebsite){
         const section=el(a,'details');el(section,'summary','Import matched past-paper pairs');
         for(const pair of m.paperPairs){
@@ -617,7 +621,7 @@ function chat() {
       progress.classList.add('live-answer');
       progress.setAttribute('aria-live', 'off');
       const cancel = button(composer, 'Stop response', () => abort.abort());
-      let model, discoveredPairs = [];
+      let model, discoveredPairs = [], discoveredLinks = [];
       busy = true;
       status.textContent = 'Waiting for local model…';
       try {
@@ -643,6 +647,8 @@ function chat() {
           }
           if(abort.signal.aborted)throw new DOMException('Stopped','AbortError');
           const links=pages.flatMap(page=>page.links||[]);
+          const seenLinks=new Set(urls);
+          discoveredLinks=links.filter(link=>{if(!validSearchLink(link.url)||seenLinks.has(link.url))return false;seenLinks.add(link.url);return true;}).sort((a,b)=>Number(/paper|mark scheme|assessment|\.pdf|_pdf/i.test(b.title+' '+b.url))-Number(/paper|mark scheme|assessment|\.pdf|_pdf/i.test(a.title+' '+a.url))).slice(0,20).map(link=>({url:link.url,title:(link.title||link.url).slice(0,300)}));
           discoveredPairs=aqaPaperPairs([...links,...pages.map(page=>({url:page.url,title:page.title}))]).slice(0,12);
           toolSources=pages.filter(page=>validSearchLink(page.url)).slice(0,3).map(page=>({title:page.title.slice(0,300),url:page.url,quote:relevantExcerpt(prompt,page.text,800),provider:page.kind==='pdf'?'PDF text':'Website text',date:''}));
           model='Website reader · extracted evidence';
@@ -704,7 +710,7 @@ function chat() {
             ...(excerpt ? { excerpt } : {}),
             ...(memoryHits.length ? { memoryHits } : {}),
           },
-          { role: 'assistant', model, blocks, ...(toolSources.length ? {toolSources} : {}), ...(discoveredPairs.length ? {paperPairs:discoveredPairs} : {}) },
+          { role: 'assistant', model, blocks, ...(toolSources.length ? {toolSources} : {}), ...(discoveredPairs.length ? {paperPairs:discoveredPairs} : {}), ...(discoveredLinks.length ? {websiteLinks:discoveredLinks} : {}) },
         );
         if (tools.artifact && !modelBlocks) {
           const id=crypto.randomUUID();
@@ -1104,6 +1110,8 @@ function papers() {
         ].join(' · '),
       );
       el(a, 'h2', row.topic);
+      if(paper.paperURL&&validSearchLink(paper.paperURL)){const source=el(a,'a','Original question paper');source.href=paper.paperURL;source.target='_blank';source.rel='noopener noreferrer';}
+      if(paper.schemeURL&&validSearchLink(paper.schemeURL)){const source=el(a,'a','Original mark scheme');source.href=paper.schemeURL;source.target='_blank';source.rel='noopener noreferrer';}
       note(a, row.text);
       button(a, 'Discuss in chat', () => {
         const message = $('conversation').querySelector('.composer > textarea');
