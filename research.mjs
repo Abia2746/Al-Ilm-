@@ -195,9 +195,10 @@ export function selectChatTools(prompt, hasAttachment=false) {
   const artifact=/^(?:please\s+)?(?:create|make|draft|write|generate|prepare)\s+(?:me\s+)?(?:an?\s+|the\s+)?(?:editable (?:document|page)|report|document|memo|essay|letter|study guide|presentation|powerpoint|word document|spreadsheet|excel workbook)\b/i.test(text);
   const unsupported=/^(?:please\s+)?(?:run|execute|test)\s+(?:this |the |my )?(?:code|script|program|tests)|^(?:please\s+)?(?:edit|modify|push|commit|fix|update)\s+(?:my |the |this )?(?:github|repository|repo)\b/i.test(text);
   if(unsupported)return {kind:'unsupported'};
-  if(!noWeb && deepResearchIntent(text))return {kind:'deep',artifact:true};
+  const format=requestedArtifactFormat(text);
+  if(!noWeb && deepResearchIntent(text))return {kind:'deep',artifact:true,format};
   if(url && !noWeb)return {kind:'url'};
-  return {kind:'chat',research:web&&!noWeb,attachment:Boolean(hasAttachment),artifact};
+  return {kind:'chat',research:web&&!noWeb,attachment:Boolean(hasAttachment),artifact:artifact||Boolean(format),format};
 }
 
 export function validSearchLink(value) {
@@ -319,4 +320,14 @@ export async function runDeepResearch({queries, roots=[], search, read, rank, ap
   for(const item of sorted){const host=new URL(item.url).hostname;if(hosts.has(host))rest.push(item);else{hosts.add(host);first.push(item);}}
   const sources=[...first,...rest].slice(0,6).map((h,i)=>({id:i+1,title:String(h.title||h.url).slice(0,300),url:h.url,quote:h.quote.slice(0,800),provider:String(h.provider||'Search index').slice(0,60),date:String(h.date||'').slice(0,40),fullText:!!h.fullText,truncated:!!h.truncated}));
   return {queries:searched,sources,failures:[...new Set(failures)].slice(0,20),readURLs};
+}
+
+export function requestedArtifactFormat(prompt) {
+ const t=String(prompt);
+ if(!/\b(?:create|make|draft|write|generate|prepare|export|download|produce|save)\b/i.test(t))return '';
+ if(/\b(?:excel|spreadsheet|workbook|xlsx)\b/i.test(t))return 'xlsx';
+ if(/\b(?:powerpoint|slides|slide deck|presentation|pptx)\b/i.test(t))return 'pptx';
+ if(/\bpdf\b/i.test(t))return 'pdf';
+ if(/\b(?:word document|docx|microsoft word)\b/i.test(t))return 'docx';
+ return '';
 }
