@@ -28,6 +28,18 @@ class RepositoryReaderTests(unittest.TestCase):
         result=read_repository({"repo":"example/demo","action":"file","commit":SHA,"path":"src/a.txt"},get)
         self.assertEqual(result["text"],"hello")
 
+    def test_audit_larger_file_and_syntax_facts(self):
+        content = ("# " + "x" * 150000 + "\nimport json\n\ndef main():\n    return 1\n").encode()
+        def get(path):
+            return {"type":"file","encoding":"base64","size":len(content),"content":base64.b64encode(content).decode()}
+        args={"repo":"example/demo","commit":SHA,"path":"src/app.py"}
+        with self.assertRaises(ValueError):
+            read_repository({**args,"action":"file"},get)
+        result=read_repository({**args,"action":"audit_file"},get)
+        self.assertEqual(result["facts"]["declarations"],[{"name":"main","line":4}])
+        self.assertEqual(result["facts"]["imports"],[{"name":"json","line":2}])
+        self.assertIn("syntax parsed",result["facts"]["syntax"])
+
     def test_private_and_invalid_targets_refused(self):
         with self.assertRaisesRegex(ValueError,"public"):
             read_repository({"repo":"example/demo","action":"inspect"},lambda p:{"private":True})
