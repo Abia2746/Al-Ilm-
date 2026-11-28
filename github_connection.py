@@ -212,8 +212,8 @@ def connection_action(session, payload, call=github_request, now=time.time):
             if type(number) is not int or number<1:
                 raise ValueError("Pull request not confirmed.")
             return {"published":True,"commit":commit,"branch":branch,"url":"https://github.com/"+plan["repo"]+"/pull/"+str(number)}
-        except ValueError:
-            return {"published":True,"commit":commit,"branch":branch,"url":"https://github.com/"+plan["repo"]+"/tree/"+branch,"warning":"Commit confirmed; draft pull request not confirmed. Open the branch in GitHub."}
+        except ValueError as exc:
+            return {"published":True,"commit":commit,"branch":branch,"url":"https://github.com/"+plan["repo"]+"/compare/"+quote(plan["branch"],safe="")+"..."+quote(branch,safe="/"),"warning":"Commit confirmed; draft pull request not confirmed. "+str(exc)+" Open the comparison on GitHub to review and create a pull request."}
     raise ValueError("Unsupported connection action.")
 
 
