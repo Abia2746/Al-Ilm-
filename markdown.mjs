@@ -34,8 +34,11 @@ export function markdownParts(text, codeMetadata = false) {
       )
         rows.push(cells(lines[++i]));
       parts.push({ tag: 'table', headers, rows });
-    } else if (/^#{1,3} /.test(line)) parts.push({ tag: 'h3', text: line.replace(/^#{1,3} /, '') });
-    else if (/^[-*] /.test(line)) parts.push({ tag: 'li', text: line.slice(2) });
+    } else if (/^#{1,6} /.test(line)) parts.push({ tag: codeMetadata ? 'h'+Math.min(4,Math.max(2,line.match(/^#+/)[0].length+1)) : 'h3', text: line.replace(/^#{1,6} /, '') });
+    else if (/^\s*[-*+] /.test(line)) parts.push({tag:'li',text:line.replace(/^\s*[-*+] /,'')});
+    else if (/^\s*\d{1,4}[.)] /.test(line)) parts.push({tag:'li',text:line.replace(/^\s*\d{1,4}[.)] /,''),ordered:true,start:Number(line.match(/^\s*(\d+)/)[1])});
+    else if (/^\s*>\s?/.test(line)) parts.push({tag:'blockquote',text:line.replace(/^\s*>\s?/,'')});
+    else if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) parts.push({tag:'hr',text:''});
     else if (line) parts.push({ tag: 'p', text: line });
   }
   if (code !== null) parts.push(codePart(false));
@@ -188,32 +191,48 @@ export function renderMarkdown(parent, text, citations) {
     if (part.tag === 'pre') { list = null; renderCodeBlock(parent, part, ++codeIndex); continue; }
     const n = d.createElement(part.tag);
     if (part.tag === 'li') {
-      if (!list) {
-        list = d.createElement('ul');
+      const kind=part.ordered?'OL':'UL';
+      if (!list || list.tagName!==kind) {
+        list = d.createElement(kind.toLowerCase());
+        if(part.ordered&&part.start!==1)list.start=part.start;
         parent.append(list);
       }
       list.append(n);
     } else {
       list = null;
-      parent.append(n);
+      if(part.tag==='table'){const shell=d.createElement('div');shell.className='table-scroll';shell.tabIndex=0;shell.setAttribute('aria-label','Scrollable table');shell.append(n);parent.append(shell);}
+      else parent.append(n);
     }
+    if (part.tag === 'hr') continue;
     if (part.tag === 'table') {
       const head = n.createTHead().insertRow();
       for (const name of part.headers) {
         const th = d.createElement('th');
-        th.textContent = name;
+        appendInline(th,name,citations);
         head.append(th);
       }
       const body = n.createTBody();
       for (const values of part.rows) {
         const row = body.insertRow();
-        for (const v of values) row.insertCell().textContent = v;
+        for (const v of values) appendInline(row.insertCell(),v,citations);
       }
       continue;
     }
-    for (const segment of part.text.split(
-      /(\*\*[^*]+\*\*|`[^`]+`|\\\(.+?\\\)|\\\[.+?\\\]|\$\$[^$]+\$\$|\$(?!\s)[^$\n]+?(?<!\s)\$(?!\d))/g,
+    appendInline(n,part.text,citations);
+  }
+}
+
+export function appendInline(n,text,citations){
+  const d=n.ownerDocument;
+  for (const segment of text.split(
+      /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]\n]{1,200}\]\(https?:\/\/[^\s)<>]+\)|(?<!\*)\*[^*\n]+\*(?!\*)|\\\(.+?\\\)|\\\[.+?\\\]|\$\$[^$]+\$\$|\$(?!\s)[^$\n]+?(?<!\s)\$(?!\d))/g,
     )) {
+      const link=segment.match(/^\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)<>]+)\)$/);
+      if(link){
+        try{const url=new URL(link[2]);if(url.username||url.password||!['http:','https:'].includes(url.protocol))throw Error();
+          const anchor=d.createElement('a');anchor.href=url.href;anchor.target='_blank';anchor.rel='noopener noreferrer';anchor.textContent=link[1];n.append(anchor);continue;
+        }catch{}
+      }
       const display =
         (segment.startsWith('$$') && segment.endsWith('$$')) ||
         (segment.startsWith('\\[') && segment.endsWith('\\]'));
@@ -234,13 +253,13 @@ export function renderMarkdown(parent, text, citations) {
           ? 'strong'
           : segment.startsWith('`') && segment.endsWith('`')
             ? 'code'
-            : null;
+            : segment.startsWith('*') && segment.endsWith('*') && segment.length>2 ? 'em' : null;
       if (tag) {
         const child = d.createElement(tag);
         if(tag==='strong')appendCitationText(child,segment.slice(2,-2),citations);
+        else if(tag==='em')appendCitationText(child,segment.slice(1,-1),citations);
         else child.textContent=segment.slice(1,-1);
         n.append(child);
       } else appendCitationText(n,segment,citations);
     }
-  }
 }
