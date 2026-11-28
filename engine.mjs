@@ -1,4 +1,99 @@
 import { renderMarkdown, appendCitationText } from './markdown.mjs';
+
+// A declarative, bounded visual vocabulary. No model-generated JavaScript or HTML.
+export function validateVisual(b){
+  const str=(v,max=160)=>{if(typeof v!=='string'||!v.trim()||v.length>max)throw Error('Invalid visual label');return v.trim();};
+  const num=(v,max=1e9)=>{if(typeof v!=='number'||!Number.isFinite(v)||Math.abs(v)>max)throw Error('Invalid visual number');return v;};
+  const arr=(v,min,max)=>{if(!Array.isArray(v)||v.length<min||v.length>max)throw Error('Invalid visual item count');return v;};
+  const title=str(b.title);
+  if(b.kind==='bar'||b.kind==='line')return {type:'visual',kind:b.kind,title,points:arr(b.points,2,30).map(p=>({label:str(p.label,80),value:num(p.value)}))};
+  if(b.kind==='flow'||b.kind==='checklist')return {type:'visual',kind:b.kind,title,items:arr(b.items,2,16).map(x=>str(x,250))};
+  if(b.kind==='linear')return {type:'visual',kind:'linear',title,m:num(b.m,10),c:num(b.c,20)};
+  if(b.kind==='quiz'){
+    const questions=arr(b.questions,1,12).map(q=>{const options=arr(q.options,2,6).map(x=>str(x,180));if(!Number.isInteger(q.correct)||q.correct<0||q.correct>=options.length)throw Error('Invalid quiz key');return {question:str(q.question,500),options,correct:q.correct,explanation:str(q.explanation,500)};});
+    return {type:'visual',kind:b.kind,title,questions};
+  }
+  throw Error('Unsupported visual component');
+}
+export function visualText(raw){
+  const b=validateVisual(raw);
+  if(b.points)return b.title+'\n'+b.points.map(p=>p.label+': '+p.value).join('\n');
+  if(b.items)return b.title+'\n'+b.items.map((v,i)=>(i+1)+'. '+v).join('\n');
+  if(b.kind==='linear')return b.title+'\ny = '+b.m+'x '+(b.c<0?'− '+Math.abs(b.c):'+ '+b.c);
+  return b.title+'\n'+b.questions.map(q=>q.question+'\n'+q.options.map((v,i)=>(i+1)+'. '+v).join('\n')+'\nAnswer: '+q.options[q.correct]+'\n'+q.explanation).join('\n\n');
+}
+export function visualRequest(prompt){
+  const s=String(prompt).trim();if(s.length>6000)return null;
+  // Direct, user-supplied data only. Never manufacture data for a factual chart.
+  const chart=s.match(/^(?:(?:please\s+)?(?:create|make|draw|plot|show(?: me)?|build)\s+(?:me\s+)?(?:an?\s+)?)?(?:interactive\s+)?(bar|line)\s+(?:chart|graph)\s*(?:of|for|with|:)\s*([\s\S]+)$/i);
+  if(chart){
+    const points=chart[2].split(/[,;\n]+/).filter(x=>x.trim()).map(x=>{const m=x.match(/^\s*([^:\n]{1,80}):\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*$/);return m?{label:m[1],value:Number(m[2])}:null;});
+    if(points.length<2||points.some(x=>!x))return [{type:'paragraph',text:'To make a chart from your own data, provide labelled numbers, e.g. “Bar chart: Monday: 4, Tuesday: 7”. No values have been invented.'}];
+    return [validateVisual({type:'visual',kind:chart[1].toLowerCase(),title:'Your supplied data',points})];
+  }
+  const flow=s.match(/^(?:(?:please\s+)?(?:create|make|draw|show(?: me)?|build)\s+(?:an?\s+)?)?(?:interactive\s+)?(?:flowchart|flow diagram|process diagram)\s*(?:of|:)\s*([\s\S]+)$/i);
+  if(flow&&/→|->/.test(flow[1]))return [validateVisual({type:'visual',kind:'flow',title:'Process diagram',items:flow[1].split(/→|->/).map(x=>x.trim())})];
+  const checklist=s.match(/^(?:(?:please\s+)?(?:create|make|build|show(?: me)?)\s+(?:me\s+)?(?:an?\s+)?)?interactive checklist\s*:\s*([\s\S]+)$/i);
+  if(checklist)return [validateVisual({type:'visual',kind:'checklist',title:'Your checklist',items:checklist[1].split(/[;\n]+/).map(x=>x.trim()).filter(Boolean)})];
+  const eq=s.match(/^(?:(?:please\s+)?(?:create|make|draw|plot|show(?: me)?|visualise|visualize)\s+(?:an?\s+)?)?(?:interactive\s+)?(?:linear\s+)?(?:graph|plot|simulation)\s+(?:of\s+)?y\s*=\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)?)[ \t]*x\s*(?:([+-])\s*(\d+(?:\.\d*)?|\.\d+))?$/i);
+  if(eq){const m=eq[1]===''||eq[1]==='+'?1:eq[1]==='-'?-1:Number(eq[1]),c=eq[3]?Number(eq[3])*(eq[2]==='-'?-1:1):0;return [validateVisual({type:'visual',kind:'linear',title:'Explore a linear equation',m,c})];}
+  return null;
+}
+export function linearPoints(m,c){
+  if(!Number.isFinite(m)||!Number.isFinite(c)||Math.abs(m)>10||Math.abs(c)>20)throw Error('Invalid equation');
+  return Array.from({length:21},(_,i)=>({x:i-10,y:m*(i-10)+c}));
+}
+
+export function renderVisual(parent,raw){
+ const b=validateVisual(raw),doc=parent.ownerDocument;
+ const add=(p,tag,t)=>{const n=doc.createElement(tag);if(t!==undefined)n.textContent=t;p.append(n);return n;};
+ const card=add(parent,'figure');card.className='visual-response';
+ add(card,'figcaption',b.title);
+ const svg=(p,tag,attrs={})=>{const n=doc.createElementNS('http://www.w3.org/2000/svg',tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));p.append(n);return n;};
+ if(b.kind==='flow'){
+   const flow=add(card,'ol');flow.className='visual-flow';
+   b.items.forEach(t=>add(flow,'li',t));
+ }else if(b.kind==='checklist'){
+   const output=add(card,'p','0 / '+b.items.length+' complete');output.setAttribute('aria-live','polite');output.className='visual-caption';
+   const meter=add(card,'progress');meter.max=b.items.length;meter.value=0;meter.setAttribute('aria-label','Checklist progress');
+   const boxes=b.items.map(t=>{const row=add(card,'label');row.className='visual-check';const cb=add(row,'input');cb.type='checkbox';add(row,'span',t);return cb;});
+   const update=()=>{const n=boxes.filter(x=>x.checked).length;meter.value=n;output.textContent=n+' / '+boxes.length+' complete';};
+   boxes.forEach(cb=>cb.addEventListener('change',update));add(card,'small','Progress is for this view.');
+ }else if(b.kind==='quiz'){
+   let i=0,score=0;const area=add(card,'div');
+   const show=()=>{area.replaceChildren();if(i===b.questions.length){add(area,'p','Score: '+score+' / '+i);const again=add(area,'button','Try again');again.onclick=()=>{i=0;score=0;show();};return;}
+     const q=b.questions[i];add(area,'small','Question '+(i+1)+' / '+b.questions.length);add(area,'p',q.question);
+     const buttons=q.options.map((t,k)=>{const btn=add(area,'button',t);btn.className='visual-choice';btn.onclick=()=>{buttons.forEach(x=>x.disabled=true);const ok=k===q.correct;if(ok)score++;add(area,'p',(ok?'Correct. ':'Correct answer: '+q.options[q.correct]+'. ')+q.explanation);const next=add(area,'button','Next');next.onclick=()=>{i++;show();};};return btn;});};
+   show();
+ }else if(b.kind==='linear'){
+   const formula=add(card,'p');formula.className='visual-formula';formula.setAttribute('aria-live','polite');
+   const controls=add(card,'div');controls.className='visual-sliders';
+   const range=(name,initial,min,max)=>{const label=add(controls,'label',name);const val=add(label,'output',String(initial));const n=add(label,'input');n.type='range';n.min=String(min);n.max=String(max);n.step='0.1';n.value=String(initial);n.setAttribute('aria-label',name);return {n,val};};
+   const slope=range('Gradient',b.m,-10,10),intercept=range('Intercept',b.c,-20,20);
+   const graph=svg(card,'svg',{viewBox:'0 0 340 220',role:'img','aria-label':'Interactive line graph'});
+   const draw=()=>{const m=Number(slope.n.value),c=Number(intercept.n.value);slope.val.textContent=String(m);intercept.val.textContent=String(c);formula.textContent='y = '+m+'x '+(c<0?'− '+Math.abs(c):'+ '+c);
+     const pts=linearPoints(m,c),max=Math.max(10,Math.ceil(Math.max(...pts.map(p=>Math.abs(p.y)))/5)*5);graph.replaceChildren();
+     const X=x=>170+x*14,Y=y=>108-y*88/max;
+     for(let i=-10;i<=10;i+=5){svg(graph,'line',{x1:X(i),x2:X(i),y1:20,y2:196,class:'visual-grid'});svg(graph,'line',{x1:30,x2:310,y1:Y(i*max/10),y2:Y(i*max/10),class:'visual-grid'});}
+     svg(graph,'line',{x1:30,x2:310,y1:Y(0),y2:Y(0),class:'visual-axis'});svg(graph,'line',{x1:X(0),x2:X(0),y1:20,y2:196,class:'visual-axis'});
+     for(const [x,y,t] of [[30,213,'−10'],[170,213,'0'],[310,213,'10'],[17,22,String(max)],[17,198,String(-max)]])svg(graph,'text',{x,y,'text-anchor':'middle',class:'visual-tick'}).textContent=t;
+     svg(graph,'polyline',{points:pts.map(p=>X(p.x)+','+Y(p.y)).join(' '),class:'visual-plot',fill:'none'});svg(graph,'circle',{cx:X(0),cy:Y(c),r:4,class:'visual-point'});
+   };slope.n.oninput=intercept.n.oninput=draw;draw();add(card,'small','Change the sliders to explore the equation. The y-axis scales to fit the line.');
+ }else{
+   const peak=Math.max(0,...b.points.map(p=>p.value)),low=Math.min(0,...b.points.map(p=>p.value)),span=peak-low||1;
+   if(b.kind==='bar'){
+     for(const p of b.points){const row=add(card,'div');row.className='visual-bar-row';add(row,'span',p.label);const track=add(row,'div');track.className='visual-track';const bar=add(track,'div');bar.className='visual-bar';const zero=(0-low)/span;bar.style.left=Math.min(zero,(p.value-low)/span)*100+'%';bar.style.width=Math.abs(p.value)/span*100+'%';add(row,'output',String(p.value));}
+   }else{
+     const graph=svg(card,'svg',{viewBox:'0 0 340 180',role:'img','aria-label':b.title});const X=i=>30+i*280/(b.points.length-1),Y=v=>150-(v-low)/span*125;
+     svg(graph,'line',{x1:30,x2:310,y1:Y(0),y2:Y(0),class:'visual-axis'});svg(graph,'polyline',{points:b.points.map((p,i)=>X(i)+','+Y(p.value)).join(' '),class:'visual-plot',fill:'none'});
+     b.points.forEach((p,i)=>{const c=svg(graph,'circle',{cx:X(i),cy:Y(p.value),r:4,class:'visual-point'});svg(c,'title').textContent=p.label+': '+p.value;});
+     const table=add(card,'details');add(table,'summary','View all data values');const list=add(table,'ul');b.points.forEach(p=>add(list,'li',p.label+': '+p.value));
+   }
+   add(card,'small','Values supplied by you. No external data retrieved.');
+ }
+ return card;
+}
+
 export const modes = Object.freeze(['Auto', 'Instant', 'Medium', 'High', 'Extra High']);
 export function validateResponse(raw) {
   const obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
@@ -8,6 +103,7 @@ export function validateResponse(raw) {
     return x;
   };
   return obj.blocks.map((b) => {
+    if (b?.type === 'visual') return validateVisual(b);
     if (['heading', 'paragraph', 'emphasis'].includes(b.type))
       return { type: b.type, text: str(b.text), ...(b.citations===true?{citations:true}:{}), ...(b.verbatim===true?{verbatim:true}:{}) };
     if (b.type === 'recall')
@@ -57,6 +153,7 @@ export function renderBlocks(parent, blocks, citations) {
     return e;
   };
   for (const b of validateResponse({ blocks })) {
+    if(b.type==='visual'){renderVisual(parent,b);continue;}
     const refs=b.citations?citations:undefined;
     if (b.type === 'heading') appendCitationText(add(parent, 'h2'),b.text,refs);
     if (b.type === 'paragraph') {
