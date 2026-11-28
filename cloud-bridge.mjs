@@ -55,6 +55,11 @@ window.alIlmCloud = {
     const result = await request('runtime');
     if (result.error) throw Error(result.error);
   },
+  async search(query, provider) {
+    const result = await request('search', JSON.stringify({query,provider}));
+    if (result.error) throw Error(result.error);
+    return result.json.results;
+  },
   async fetch(url, opts) {
     const path = url.slice('/api/'.length);
     if (!['pdf', 'ocr', 'office', 'office/read'].includes(path))
