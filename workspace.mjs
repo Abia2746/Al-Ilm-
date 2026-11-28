@@ -891,6 +891,19 @@ function dataLab() {
         renderBlocks(output, [
           { type: 'table', headers: ['Column', 'Count', 'Min', 'Max', 'Mean'], rows: result.rows },
         ]);
+        const profilePanel = el(output, 'details');
+        el(profilePanel, 'summary', 'Missing values and quartiles');
+        renderBlocks(profilePanel, [
+          {
+            type: 'table',
+            headers: ['Column', 'Missing', 'Lower quartile', 'Median', 'Upper quartile'],
+            rows: result.profiles.map((p) => [
+              p.name,
+              String(p.missing),
+              ...[p.q1, p.median, p.q3].map((n) => (n == null ? '—' : String(n))),
+            ]),
+          },
+        ]);
         if (result.distributions.length) {
           const select = choice(
               output,

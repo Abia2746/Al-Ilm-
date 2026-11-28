@@ -39,13 +39,34 @@ export function analyseCSV(text) {
   if (!data.length || data.some((r) => r.length !== headers.length))
     throw Error('Use a header and equal-width data rows.');
   const distributions = [];
+  const profiles = [];
   const summaries = headers.map((name, col) => {
     const values = data
       .map((r) => r[col].trim())
       .filter(Boolean)
       .map(Number);
+    const profile = {
+      name,
+      missing: data.length - values.length,
+      median: null,
+      q1: null,
+      q3: null,
+    };
+    profiles.push(profile);
     if (!values.length || values.some((v) => !Number.isFinite(v)))
-      return [name, String(data.length), '—', '—', '—'];
+      return [name, String(values.length), '—', '—', '—'];
+    values.sort((a, b) => a - b);
+    // Linear interpolation at (n - 1) p, as in R type 7.
+    function percentile(p) {
+      const index = (values.length - 1) * p;
+      const lower = Math.floor(index);
+      const fraction = index - lower;
+      if (!fraction || values[lower] === values[lower + 1]) return values[lower];
+      return values[lower] * (1 - fraction) + values[lower + 1] * fraction;
+    }
+    profile.median = percentile(0.5);
+    profile.q1 = percentile(0.25);
+    profile.q3 = percentile(0.75);
     let sum = 0,
       min = Infinity,
       max = -Infinity;
@@ -77,7 +98,7 @@ export function analyseCSV(text) {
       String(Number(sum.toPrecision(8))),
     ];
   });
-  return { rows: summaries, distributions };
+  return { rows: summaries, distributions, profiles };
 }
 export function summarizeCSV(text) {
   return analyseCSV(text).rows;

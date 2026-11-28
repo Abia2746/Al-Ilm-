@@ -309,3 +309,12 @@ test('passage ranking ignores question words and substrings, deduplicates repeat
     [5],
   );
 });
+test('CSV profiles report missing entries and linearly interpolated quartiles', () => {
+  const r = analyseCSV('x,label\n-2,a\n0,b\n4,\n6,d\n,');
+  assert.deepEqual(r.profiles, [
+    { name: 'x', missing: 1, median: 2, q1: -0.5, q3: 4.5 },
+    { name: 'label', missing: 2, median: null, q1: null, q3: null },
+  ]);
+  assert.equal(r.rows[1][1], '3');
+  assert.equal(analyseCSV('n\n6').profiles[0].median, 6);
+});

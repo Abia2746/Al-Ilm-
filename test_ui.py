@@ -100,7 +100,15 @@ class WorkspaceBrowser(unittest.TestCase):
         self.click("Data analysis")
         self.fill("CSV with a header row", "score,label\n1,a\n5,b")
         self.click("Analyse columns")
-        self.page.get_by_role("cell", name="3", exact=True).wait_for()
+        self.page.get_by_role("cell", name="3", exact=True).first.wait_for()
+        self.page.get_by_text("Missing values and quartiles").click()
+        self.page.get_by_role("columnheader", name="Median").wait_for()
+        with self.page.expect_download() as capture:
+            self.click("Download analysis")
+        import json
+        result = json.loads(capture.value.path().read_text())
+        self.assertEqual(result["profiles"][0]["median"], 3)
+        self.assertEqual(result["profiles"][0]["q1"], 2)
 
     def test_recall_export(self):
         self.click("Active recall")
