@@ -482,45 +482,109 @@ function citationView(parent, items) {
 }
 function githubConnectPanel(parent,suggested=''){
   const card=el(parent,'details');card.className='github-connection';card.open=true;
-  el(card,'summary','Connect GitHub');
-  note(card,'Authorize this session on GitHub, choose a repository you can write to, and approve each reviewed change. Only public repositories are supported in this release. Never paste a password or token into chat.');
+  el(card,'summary','GitHub connection');
   const output=el(card,'div');
-  const repo=input(card,'Repository (owner/name)','text',suggested);
-  repo.maxLength=140;
+  let activeFlow=0;
   async function call(payload){
     if(!window.alIlmCloud?.githubConnection)throw Error('GitHub account connections require the Streamlit edition.');
     if(busy)throw Error('Finish the current response first.');
     busy=true;
     try{return await window.alIlmCloud.githubConnection(payload);}finally{busy=false;}
   }
-  function display(state){
+  function fail(err){
+    if(!card.isConnected)return;
     output.replaceChildren();
-    if(state.configured===false){note(output,'GitHub App registration is not configured on this deployment. The account connection cannot start until the operator registers a GitHub App and configures its client ID.');const setup=el(output,'a','GitHub App setup instructions');setup.href='https://github.com/Abia2746/Al-Ilm-/blob/main/README.md#optional-github-account-connection-streamlit';setup.target='_blank';setup.rel='noopener noreferrer';return;}
-    if(state.connected){
-      note(output,'Connected as '+state.login+(state.repo?' · selected '+state.repo:' · choose a repository below'));
-      if(state.repo)repo.value=state.repo;
-    }else note(output,state.message||'Not connected.');
+    note(output,err.message);
+    button(output,'Try again',load);
   }
-  button(card,'Check connection',async()=>display(await call({action:'status'})));
-  button(card,'Connect GitHub',async()=>{
-    const state=await call({action:'start'});
+  async function load(){
+    try{
+      const state=await call({action:'status'});
+      await display(state);
+    }catch(err){fail(err);}
+  }
+  async function display(state){
+    if(!card.isConnected)return;
     output.replaceChildren();
-    note(output,'Enter this short-lived device code on GitHub:');
-    el(output,'strong',state.user_code);
-    const link=el(output,'a','Open official GitHub authorisation');link.href='https://github.com/login/device';link.target='_blank';link.rel='noopener noreferrer';
-    note(output,'Only approve if the app name and permissions match what you expect. Do not share this code.');
-    button(output,'I have authorised · check connection',async()=>{
-      const result=await call({action:'poll'});
-      if(result.pending){note(output,result.message);return;}
-      display(result);
+    if(state.configured===false){
+      note(output,'GitHub is not configured by the website operator yet. No account access has been granted.');
+      const setup=el(output,'a','Developer setup');setup.href='https://github.com/Abia2746/Al-Ilm-/blob/main/README.md#optional-github-account-connection-streamlit';setup.target='_blank';setup.rel='noopener noreferrer';
+      return;
+    }
+    if(!state.connected){
+      note(output,'Connect your GitHub account to choose authorized repositories and publish reviewed changes.');
+      button(output,'Connect',start,true);
+      return;
+    }
+    note(output,'Connected as '+state.login);
+    const picker=el(output,'div');
+    note(picker,'Loading authorized repositories…');
+    button(output,'Disconnect',async()=>{
+      activeFlow++;
+      await call({action:'disconnect'});
+      await load();
     });
-  },true);
-  button(card,'Select repository',async()=>{
-    const target=needed(repo).trim();
-    if(!confirm('Allow reviewed changes to '+target+' during this session? GitHub must independently grant access.'))return;
-    display(await call({action:'select',repo:target}));
-  });
-  button(card,'Disconnect',async()=>display(await call({action:'disconnect'})));
+    try{
+      const result=await call({action:'repositories'});
+      if(!card.isConnected)return;
+      picker.replaceChildren();
+      const names=result.repositories.map(v=>v.name);
+      if(!names.length){
+        note(picker,'No writable public repositories are available to this GitHub App. Install or update its repository access on GitHub.');
+        const manage=el(picker,'a','Manage installed GitHub Apps');manage.href='https://github.com/settings/installations';manage.target='_blank';manage.rel='noopener noreferrer';
+        button(picker,'Refresh repositories',load);
+        return;
+      }
+      const select=el(picker,'select');select.setAttribute('aria-label','Authorized repository');
+      for(const name of names){const option=el(select,'option',name);option.value=name;}
+      const initial=names.find(n=>n.toLowerCase()===(state.repo||suggested).toLowerCase());
+      if(initial)select.value=initial;
+      if(state.repo)note(picker,'Selected: '+state.repo);
+      if(result.limited)note(picker,'The list is limited to the first accessible repositories.');
+      button(picker,'Use selected repository',async()=>{
+        const target=select.value;
+        if(!confirm('Allow reviewed changes to '+target+' for this session? Each publish will still require approval.'))return;
+        const selected=await call({action:'select',repo:target});
+        await display(selected);
+      },true);
+      button(picker,'Refresh repositories',load);
+    }catch(err){picker.replaceChildren();note(picker,err.message);button(picker,'Retry',load);}
+  }
+  async function start(){
+    const flow=++activeFlow;
+    const state=await call({action:'start'});
+    if(!card.isConnected)return;
+    output.replaceChildren();
+    if(state.flow==='web'){
+      const link=el(output,'a','Authorize on GitHub');link.href=state.authorization_url;link.target='_blank';link.rel='noopener noreferrer';
+      note(output,'Approve access in the GitHub tab, then return here. Your repositories will load automatically.');
+    }else{
+      note(output,'Enter this short-lived device code on GitHub:');
+      el(output,'strong',state.user_code);
+      const link=el(output,'a','Open GitHub authorization');link.href='https://github.com/login/device';link.target='_blank';link.rel='noopener noreferrer';
+      note(output,'Only approve if the app and permissions match what you expect.');
+    }
+    const progress=el(output,'p','Waiting for GitHub approval…');
+    button(output,'Cancel',async()=>{activeFlow++;await call({action:'disconnect'});await load();});
+    const deadline=Date.now()+Math.min(900,state.expires_in||600)*1000;
+    let delay=Math.max(5,state.interval||5)*1000;
+    const poll=async()=>{
+      if(!card.isConnected||flow!==activeFlow)return;
+      if(Date.now()>=deadline){progress.textContent='Authorization expired.';button(output,'Start over',async()=>{await call({action:'disconnect'});await load();});return;}
+      if(busy){setTimeout(poll,1000);return;}
+      try{
+        const next=await call({action:'poll'});
+        if(!card.isConnected||flow!==activeFlow)return;
+        if(next.connected){await display(next);return;}
+        delay=Math.max(5,next.interval||delay/1000)*1000;
+        setTimeout(poll,delay);
+      }catch(err){progress.textContent=err.message;button(output,'Start over',async()=>{await call({action:'disconnect'});await load();});}
+    };
+    setTimeout(poll,delay);
+  }
+  note(output,'Checking connection…');
+  // Status reads are scheduled only for a visible panel; no authorization starts automatically.
+  requestAnimationFrame(()=>{if(card.isConnected&&!busy)load();else if(card.isConnected){output.replaceChildren();button(output,'Load connection',load);}});
 }
 function sourceEditor(parent,path,initial='',provenance='Local draft',repository=null){
   const editor=el(parent,'details');editor.open=true;editor.className='source-editor';
