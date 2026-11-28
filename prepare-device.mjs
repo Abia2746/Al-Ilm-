@@ -9,3 +9,5 @@ for (const [from, to] of [
 ]) {
   await copyFile(new URL(from, source), new URL(to, dest));
 }
+
+await copyFile(new URL('../wllama-compat/wasm/wllama.wasm', source), new URL('compat.wasm', dest));

@@ -1,34 +1,30 @@
 # Al-ʿIlm implementation checklist
 
-Acceptance is tracked against SPECIFICATION.md. An unchecked row can contain working code. Closure requires evidence for the whole module. Browser and model-dependent behavior still need end-to-end acceptance on the target device.
+All 20 modules have executable code. A checked row means the stated baseline passed its acceptance check. An unchecked row identifies a material capability or validation gap. Physical iPad Safari and frontier-model parity have not been established. [Test runs and benchmarks](BENCHMARKS.md)
 
-| # | Module | Implemented scope | Outstanding acceptance |
+| # | Module | Executable implementation and evidence | Remaining work |
 |---|---|---|---|
-| 1 | [ ] Model routing and reasoning | Four token budgets and size-based routing across installed local Ollama models. Cloud aliases rejected. | Live reasoning, latency, quality-aware routing and model comparison. |
-| 2 | [ ] Interactive responses | Validated headings, paragraphs, emphasis, tables, revealable recall, Markdown lists and fenced code. | Streaming, broader Markdown and Safari accessibility. |
-| 3 | [ ] GitHub coding | Local single-file proposal, patch check, syntax checks for JS/Python, opt-in draft PR publication scoped to Al-Ilm. | Live model-to-PR run, multi-file edits and isolated execution of repository tests. |
-| 4 | [ ] Permission-controlled computer use | Revocable reading-frame actions for heading extraction, scrolling and answer reveal. | Broader controlled browser workflows and device testing. |
-| 5 | [ ] Workspaces and long-running work | Persistent projects and SQLite queue for scheduled study jobs. Restart recovery and cancellation tested. | Longer workloads, multi-client contention and browser delivery. |
-| 6 | [ ] Proactive agents | Open-workspace due reminders and explicitly scheduled local study-card generation. | Adaptive initiation and real generated-card evaluation. |
-| 7 | [ ] Cited research | Local source search, optional Wikipedia discovery, revision links, exact quote checks on generated findings. | Multi-source research depth, entailment checks and independent factual validation. |
-| 8 | [ ] Editable memory | Local project notes can be created, edited, deleted, exported and explicitly included in chat. Legacy note migration tested. | iPad persistence and recovery acceptance. |
-| 9 | [ ] Feynman study and recall | Explain before revealing the reference. Recalled cards get increasing intervals, missed cards return after ten minutes. | Model coaching and educational outcome evaluation. |
-| 10 | [ ] Past-paper indexing | Authorised text or selectable-text PDF import, question IDs, marks, year, topic filters, manual correction, unique scheme matches. | Gold-standard real AQA corpus, scanned/multi-column papers and full subject taxonomy. |
-| 11 | [ ] AQA examiner assistance | Save practice answers, compare with matched criteria and request local feedback with exact scheme quotations. | Teacher calibration, level descriptors and grading reliability. |
-| 12 | [ ] Images | Real English OCR, local vision-model adapter and optional local diffusion with a required safety checker. | Real vision/generation weights and output evaluation. |
-| 13 | [ ] Voice | Feature-detected microphone recording, playback, local-device speech synthesis, optional whisper.cpp transcription. | Physical Safari microphone, transcription quality and duplex conversation. |
-| 14 | [ ] Visual conversations | Follow-up questions use the selected image and current conversation. Switching images resets context. | Live vision model and multi-turn accuracy benchmark. |
-| 15 | [ ] Artifacts | Markdown document, calendar, workspace JSON and standalone HTML recall app downloads. | Safari file handling and more document formats. |
-| 16 | [ ] Sandboxed data analysis | Bounded CSV parsing and numerical summaries inside a terminating Web Worker. | Broader analyses, data visualisation and iPad worker measurement. |
-| 17 | [ ] App builder | Generates a portable interactive HTML recall app from project cards. | General-purpose specification-to-app generation and sandbox testing. |
-| 18 | [ ] Integrations | Calendar export, file imports, explicit public Wikipedia search and scoped GitHub CLI publication. | Live client interoperability and permission lifecycle tests. |
-| 19 | [ ] Schedules | Persistent due times, calendar alarms and host-side scheduled work with restart recovery. | Recurrence, system notifications and device acceptance. |
-| 20 | [ ] Projects and assistants | Separate project notes, cards, papers, sources, tasks, chats and editable assistant instructions. | End-to-end multi-project model personalisation. |
+| 1 | [ ] Routing and reasoning | Automatic budgets, model-size routing, exact arithmetic and local GGUF/Ollama adapters. Two real text models benchmarked. Browser-local GGUF ran without prompt uploads. | Broad reasoning evaluation, tool selection, context management and quality-aware routing. |
+| 2 | [ ] Interactive responses | Streaming GGUF chat, cancellation, conversation history, Markdown, tables, code, validated recall blocks, copy and speech controls. Real browser send and follow-up tests. | Richer components, mathematical typesetting and accessibility evaluation on iPad. |
+| 3 | [ ] GitHub coding | Real model generated a single-file patch that passed git apply checks. Draft PR controller verifies the main commit and validates source syntax. Optional isolated Node test runner. | Multi-file self-correction, real authenticated publication through the app and execution of the Docker runner. GitHub writes made during development used the connected repository integration. |
+| 4 | [ ] Permission-controlled computer use | Reading pane can inspect headings, scroll and reveal answers under individually granted permissions. Revocation tested in browsers. | General browser and desktop controls. |
+| 5 | [ ] Workspaces and long-running work | Local projects and host SQLite jobs. Queued work survives server restart and runs when due. A real model produced cards from a scheduled job. | General-purpose long jobs, multi-client conflict resolution and interruption stress tests. |
+| 6 | [ ] Proactive agents | Opt-in study coach prioritises due and repeatedly missed cards. Due reminders and scheduled note-to-card generation. | Wider autonomous workflows and background notifications on iPad. |
+| 7 | [ ] Cited research | Local retrieval, live Wikipedia discovery with revision links, Crossref DOI/title verification, model synthesis with checked passage IDs and exact source text. Citation rejection and real generation tested. | Wider source discovery, multi-hop synthesis, claim entailment and independent factual verification. |
+| 8 | [x] Editable local memory | Create, edit, delete, reload, export and restore project notes. Existing notes migrate. Browser tests cover isolation, persistence and optional inclusion in chat. | Cloud or cross-device sync is outside this local baseline. |
+| 9 | [ ] Study and adaptive recall | Explain from memory, compare, receive source-linked coaching, rate recall, schedule the next review and prioritise weak cards. | Longitudinal learning outcomes and coaching-quality evaluation. |
+| 10 | [ ] Past-paper indexing | TXT, text-layer PDF and English scan OCR. Preserves question IDs, PDF pages, marks, year and subject; joins unique scheme IDs. Real PDF and synthetic classification tests. | Independently labelled real exam corpus, multi-column accuracy, more flexible matching and scan evaluation. |
+| 11 | [ ] AQA examiner assistance | Save answers and request criterion-linked formative feedback. Real model and source-reference checks passed. | Teacher-calibrated grading, level-of-response judgement and reliable mark estimates. |
+| 12 | [ ] Images | Tesseract OCR and real vision-language inference, plus an experimental local diffusion adapter with safety screening. Image generation exceeded the CPU test budget. | Image quality, hardware envelope and a broad visual evaluation. |
+| 13 | [ ] Voice | Browser recording/playback, local-device read-aloud, optional whisper.cpp and tested faster-whisper transcription. Five human-read clips benchmarked. | Physical Safari microphone, device voice availability and low-latency duplex speech. |
+| 14 | [x] Visual conversations | A real model identified an image and answered a follow-up about that image with the previous turn supplied. Browser retains context for the selected image. | The accepted baseline is one image per conversation. Complex diagrams and camera/video remain unvalidated. |
+| 15 | [x] Document and artifact generation | Browser tests downloaded a Markdown document, calendar event and standalone interactive HTML recall app and inspected their contents. JSON workspace and data-analysis exports also implemented. | Rich office formats and on-device share-sheet acceptance. |
+| 16 | [ ] Sandboxed data analysis | Bounded Web Worker parses CSV, calculates numeric summaries and histograms, exposes exact table values and exports results. Worker path and edge cases tested. | General code execution, spreadsheets, statistical modelling and larger datasets. |
+| 17 | [ ] App builder | Builds standalone study apps from cards or from a validated local-model specification. Model-generated checklists, notes and revealable recall support sandboxed preview and HTML export. | General app development, arbitrary layouts and multi-file projects. |
+| 18 | [ ] Authorised integrations | Explicit public search, file import, calendar export and reviewed GitHub publication. No automatic hosted inference. | Production GitHub authorisation lifecycle and wider integration coverage. |
+| 19 | [x] Scheduled tasks | Persistent host-side study jobs run when due and recover on restart. Browser tasks support daily and weekly repeats and ICS alarms. Clock, cancellation, completion, export and repeat tests passed. | Browser-only reminders require an open workspace. Host work requires the personal computer to run. |
+| 20 | [x] Projects and custom assistants | Isolated project stores and conversation histories, project-specific assistant instructions, opt-in memory and backup import. Browser tests inspect the actual model request to verify context isolation. | More advanced custom tools and shared assistants. |
 
-## Reproducible benchmark
+## Release boundaries
 
-Run `node benchmark.mjs`. The 16 authored questions contain unrecognised terms intentionally. The run extracted 16/16, read marks for 16/16, matched 16/16 shuffled scheme entries, and classified topics for 13/16. Three were sent for review. The benchmark covers a single synthetic paper. It measures neither PDF layout accuracy across AQA papers nor model reasoning.
-
-## Tests
-
-Run the commands in README.md. Node tests cover academic indexing, abstention, evidence checks, study intervals, persisted data, Markdown, permission scopes, calendar escaping and CSV. Python tests exercise HTTP, private TLS authentication, PDF extraction, English OCR, Git patch application, draft PR request construction and durable job transitions. Fixture model and GitHub responses exercise adapters only. Browser tests are maintained separately in test_ui.py.
+The repository contains the implementation, setup instructions, fixtures and tests. Model weights and private runtime credentials are supplied by the operator. No public app deployment or paid provider activation was performed. Browser engine tests ran on Linux. A physical iPad, a teacher-reviewed exam corpus, an authorised production GitHub CLI session for the app and a controlled premium-model comparison are separate acceptance environments.

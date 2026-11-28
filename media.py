@@ -150,34 +150,93 @@ def generate_image(prompt, directory, quality="Preview"):
         raise ValueError("Enter a short image prompt.")
     os.environ["HF_HUB_OFFLINE"] = "1"
     os.environ["TRANSFORMERS_OFFLINE"] = "1"
-    from diffusers import StableDiffusionPipeline
+    import gc
     import torch
-
-    variant = (
-        "fp16"
-        if (
-            Path(directory) / "unet" / "diffusion_pytorch_model.fp16.safetensors"
-        ).exists()
-        else None
+    from diffusers import AutoencoderKL, PNDMScheduler, UNet2DConditionModel
+    from diffusers.pipelines.stable_diffusion.safety_checker import (
+        StableDiffusionSafetyChecker,
     )
+    from transformers import CLIPImageProcessor, CLIPTextModel, CLIPTokenizer
+
+    root = Path(directory)
+    if not (root / "safety_checker" / "config.json").is_file():
+        raise ValueError("Choose a local model with its built-in safety checker.")
     if quality not in ("Preview", "Standard"):
         raise ValueError("Unknown generation size.")
-    dtype = torch.float32
-    pipe = StableDiffusionPipeline.from_pretrained(
-        directory,
-        local_files_only=True,
-        use_safetensors=True,
-        variant=variant,
-        torch_dtype=dtype,
-    )
-    if pipe.safety_checker is None:
-        raise ValueError("Choose a model with its built-in safety checker.")
     size, steps = (256, 8) if quality == "Preview" else (512, 20)
-    result = pipe(prompt, width=size, height=size, num_inference_steps=steps)
-    if not result.nsfw_content_detected or result.nsfw_content_detected[0]:
-        raise ValueError("Image unavailable after model safety screening.")
+    variant = (
+        "fp16"
+        if (root / "unet" / "diffusion_pytorch_model.fp16.safetensors").is_file()
+        else None
+    )
+    precision = torch.float16 if variant else torch.float32
+    opts = {
+        "torch_dtype": precision,
+        "local_files_only": True,
+        "use_safetensors": True,
+        "variant": variant,
+        "low_cpu_mem_usage": True,
+    }
+    torch.set_num_threads(min(4, torch.get_num_threads()))
+    with torch.inference_mode():
+        # Load each stage separately to bound peak CPU memory.
+        tokenizer = CLIPTokenizer.from_pretrained(
+            root / "tokenizer", local_files_only=True
+        )
+        tokens = tokenizer(
+            ["", prompt],
+            padding="max_length",
+            max_length=tokenizer.model_max_length,
+            truncation=True,
+            return_tensors="pt",
+        )
+        encoder = CLIPTextModel.from_pretrained(root / "text_encoder", **opts).eval()
+        embeddings = encoder(tokens.input_ids)[0]
+        del encoder, tokenizer
+        gc.collect()
+        scheduler = PNDMScheduler.from_pretrained(
+            root / "scheduler", local_files_only=True
+        )
+        scheduler.set_timesteps(steps)
+        unet = UNet2DConditionModel.from_pretrained(root / "unet", **opts).eval()
+        latents = (
+            torch.randn((1, 4, size // 8, size // 8), dtype=precision)
+            * scheduler.init_noise_sigma
+        )
+        for timestep in scheduler.timesteps:
+            scaled = scheduler.scale_model_input(
+                torch.cat([latents, latents]), timestep
+            )
+            uncond, cond = unet(
+                scaled, timestep, encoder_hidden_states=embeddings
+            ).sample.chunk(2)
+            latents = scheduler.step(
+                uncond + 7.5 * (cond - uncond), timestep, latents
+            ).prev_sample
+        del unet
+        gc.collect()
+        vae = AutoencoderKL.from_pretrained(root / "vae", **opts).eval()
+        pixels = (
+            vae.decode(latents / vae.config.scaling_factor).sample / 2 + 0.5
+        ).clamp(0, 1)
+        pixels = pixels.permute(0, 2, 3, 1).float().numpy()
+        image = Image.fromarray((pixels[0] * 255).round().astype("uint8"))
+        del vae
+        gc.collect()
+        processor = CLIPImageProcessor.from_pretrained(
+            root / "feature_extractor", local_files_only=True
+        )
+        checker = StableDiffusionSafetyChecker.from_pretrained(
+            root / "safety_checker", **opts
+        ).eval()
+        _, flags = checker(
+            clip_input=processor(image, return_tensors="pt").pixel_values.to(precision),
+            images=pixels,
+        )
+        if not flags or flags[0]:
+            raise ValueError("Image unavailable after model safety screening.")
     out = io.BytesIO()
-    result.images[0].save(out, "PNG")
+    image.save(out, "PNG")
     return base64.b64encode(out.getvalue()).decode()
 
 

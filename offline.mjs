@@ -48,7 +48,7 @@ self.addEventListener('fetch', (event) => {
   if (
     url.pathname !== base.pathname &&
     !paths.has(url.pathname) &&
-    !['device-runtime/wllama.js', 'device-runtime/wllama.wasm'].some(
+    !['device-runtime/wllama.js', 'device-runtime/wllama.wasm', 'device-runtime/compat.wasm'].some(
       (f) => url.pathname === new URL(f, base).pathname,
     )
   )

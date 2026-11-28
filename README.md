@@ -1,29 +1,65 @@
 # Al-ʿIlm
 
-A private personal learning workspace for iPad and desktop. The default configuration has no paid API, account requirement or automatic model download. The acceptance record is in [IMPLEMENTATION.md](IMPLEMENTATION.md).
+Al-ʿIlm is a private, iPad-first study and AI workspace. The default setup has no paid API, subscription, account requirement or automatic model download. Project data lives in the browser. The personal host is optional for a prepared static workspace and required for PDF/OCR, heavy models, GitHub operations and scheduled background work.
 
-## Open the workspace
+[Implementation checklist](IMPLEMENTATION.md) · [Measured performance](BENCHMARKS.md) · [Product specification](SPECIFICATION.md)
 
-Run `python3 server.py` in the repository and open `http://127.0.0.1:8765` on that computer. Python 3.10+ suffices for the base workspace. Notes, recall cards, tasks, papers and conversations stay in that browser's storage. Use Settings to export a copy before clearing browser storage. Export contains the project's private content. Markdown and TXT workflows work without any model.
+## Run on a computer
 
-To connect an iPad to a computer on your own network, use a TLS certificate for the computer's private LAN IP that Safari already trusts. Run the command below with that address and your certificate paths. Open the printed HTTPS address in Safari and use the temporary login printed on the host. Keep the server running while using host features. The password changes on restart.
+From this repository, run `python3 server.py` and open `http://127.0.0.1:8765`. Python 3.10+ is sufficient for the base workspace. Notes, active recall, text indexing, source retrieval, CSV analysis, artifact creation, backup and restore work without model weights.
+
+For iPad access over your own network, use a certificate for the host's private LAN IP that Safari already trusts. Run the following with your address and certificate paths. Open the printed HTTPS address in Safari and enter the temporary session login displayed on the host. The password changes on restart.
 
 ```sh
 python3 server.py --ipad-host 192.168.1.10 --certificate cert.pem --private-key key.pem
 ```
 
-## Optional local capabilities
+## Run chat directly on iPad
 
-| Capability | Prerequisite and use |
+Prepare the browser runtime once on the host or before serving the static files. The tested runtime is wllama 4.0.0. It serves JavaScript and WebAssembly from the same origin as the app.
+
+```sh
+npm install --no-save @wllama/wllama@4.0.0 @wllama/wllama-compat@4.0.0
+npm run prepare:device
+```
+
+In **Settings → On-device chat**, choose a compatible GGUF model from Files and press **Load device model**. Model weights and messages remain in the browser. Re-select the model when opening a fresh tab. Available RAM limits model size. **Enable offline workspace** caches the app files. Load the device model while connected once to cache the optional runtime. Host features require the computer connection.
+
+## Run larger models on the personal host
+
+Run Ollama with already installed local models on localhost port 11434, or install the optional native GGUF runtime and supply your own files. To prepare both browser and host runtimes together:
+
+```sh
+npm install --no-save @wllama/wllama@4.0.0 @wllama/wllama-compat@4.0.0 node-llama-cpp@3.22.4
+npm run prepare:device
+ALILM_GGUF=/path/to/text-model.gguf python3 server.py
+```
+
+On Unix, separate multiple GGUF paths with a colon. Auto mode selects a budget from the request and conversation. The host picks an installed model by file size and budget. Supported unambiguous arithmetic can use the exact decimal calculator. The model name or calculator label appears with the answer. GGUF chat streams tokens with a stop control. Coverage and speed depend on the model and hardware.
+
+## Study and research
+
+- **Past papers** accepts authorised text, TXT, and PDFs. Select the subject, identify the paper and year, and supply its corresponding mark scheme. Poppler provides pdfinfo, pdftotext and pdftoppm. English OCR additionally needs Pillow and Tesseract English data. Choose the first page for text extraction (up to 100 pages) or OCR (up to five). Inspect the imported text before indexing. Search by topic, marks, year or paper, correct uncertain topics, practise answers and add matched questions to recall.
+- **Source research** searches your own passages. The optional Wikipedia button sends the terms you enter to English Wikipedia. Saved extracts retain their revision links. Verify a DOI against its Crossref registration and compare the title before exporting a citation. A local model can generate interpretations with source IDs. The app attaches the original passage and checks the quote against the selected text. Factual entailment and examiner grading still require independent judgement.
+- **Active recall** schedules the next review from your self-assessment. The opt-in study coach prioritises due cards with repeated misses. Project notes enter chat when you select **Include notes with this message**.
+- **Tasks** supports one-time, daily and weekly reminders, ICS export and host-side scheduled card generation. The host keeps queued note snapshots in `~/.al-ilm/jobs.sqlite`, clears the active input after processing, and retains results until removal. Remove host jobs before deleting their browser tickets. The host must run at the due time or afterwards. Browser reminders appear while the workspace is open.
+- **Settings** exports workspace JSON and restores a backup as additional projects. An export can include private notes, conversations and host job tickets. Browser storage is scoped to the app address.
+
+The subject labels follow AQA's specification overviews. Al-ʿIlm's keyword lists and benchmark questions are independently authored. [Psychology](https://www.aqa.org.uk/subjects/psychology/a-level/psychology-7182/specification/specification-at-a-glance) · [Sociology](https://www.aqa.org.uk/subjects/sociology/a-level/sociology-7192/specification/specification-at-a-glance) · [Law](https://www.aqa.org.uk/subjects/law/a-level/law-7162/specification/specification-at-a-glance)
+
+## Media, coding and analysis
+
+| Feature | Local prerequisites and scope |
 |---|---|
-| Chat, research synthesis, rubric feedback, coding and scheduled cards | Run Ollama locally on port 11434 with a suitable already installed model. Routing selects among installed models by size and changes the output-token limit. Model ability and speed depend on hardware and weights. |
-| Source research | Import your own text or explicitly search English Wikipedia. Only the entered search terms go to Wikipedia. Generated findings must attach an exact quote from the selected passages. The reader evaluates whether the quote supports the interpretation. |
-| Past papers | Use papers you may process. Enter a paper code and year and pair it with its corresponding scheme. Paste text, import TXT or install Poppler's pdftotext for PDF import. Extraction covers up to 100 pages and 2 MB of extracted text. Check identifiers and topic suggestions. |
-| Study worker | In Tasks, schedule cards from a snapshot of the project's notes. The personal host stores queued jobs in ~/.al-ilm/jobs.sqlite, clears input from the active record after processing and retains results until removal. Remove host jobs separately before deleting their browser tickets. The server must be running at execution time or afterwards. |
-| Images | Pillow and Tesseract with English language data enable OCR. Vision conversations require an installed Ollama vision model. Optional image generation needs diffusers, PyTorch, transformers and an existing compatible Stable Diffusion directory supplied via ALILM_DIFFUSION_DIR, with safetensors and safety checker. |
-| Voice | Microphone recording uses a secure browser context. Read-aloud requires a local English device voice. Host transcription needs ffmpeg, whisper-cli and an existing model path in ALILM_WHISPER_MODEL. |
-| Analysis and app builder | Paste CSV for fixed column summaries in a worker. Create study cards, then use Artifacts to download a standalone HTML recall app. |
-| Coding | Run the commands below in a checkout of this repository. Source and task go to the installed local model. The first command writes a reviewable patch. The second explicitly publishes the reviewed file change as a draft PR using the host's existing gh authorisation. GitHub workflows configured by repository owners may run on remote changes. |
+| Voice | Record and replay in a secure browser context. Read-aloud uses a local English device voice. Transcription uses ffmpeg and ALILM_WHISPER_MODEL pointing either to a whisper.cpp file with whisper-cli installed, or to a faster-whisper model directory with its Python package installed. |
+| Image conversations | Pillow and an installed Ollama vision model, or ALILM_VISION_DIR pointing to a compatible local Transformers vision-language model. CPU inference was exercised with SmolVLM-256M and Transformers 4.57.6. |
+| Image generation | ALILM_DIFFUSION_DIR pointing to a compatible Stable Diffusion 1.x directory with safetensors, a PNDM-compatible scheduler and its safety checker. Requires PyTorch, diffusers, transformers, Pillow and sufficient host RAM. Generation runs in a separate process. See the measured status before relying on this feature. |
+| Coding | Set ALILM_CHECKOUT to the root of a checkout of Abia2746/Al-Ilm-. Generate a single-file patch with local inference, inspect it and download it. Publishing requires separate approval in the UI and an authorised GitHub CLI. A draft PR can trigger workflows configured in that repository. |
+| Patch testing | Optional Docker runner requires an existing local Node image with sh, tar and timeout. Set ALILM_TEST_IMAGE to its local sha256 image ID. The runner checks the patch, tests a committed-source snapshot under resource limits and disables container networking. It never pulls an image. |
+| Reading pane | Open a document and grant individual in-app reading actions. A sandboxed frame can expose headings, disclose answers and scroll. Revoking the session removes the frame. |
+| Analysis and artifacts | A Web Worker parses bounded CSV files, summarises numeric columns and computes histograms. Save JSON results, Markdown documents, standalone interactive recall apps and model-designed checklist/reference apps. |
+
+The coding tools can also be invoked from the checkout:
 
 ```sh
 python3 coding.py . README.md 'Clarify the startup instructions' > proposed.patch
@@ -31,15 +67,16 @@ git apply --stat proposed.patch
 python3 publish_patch.py . README.md proposed.patch --approve-draft-pr
 ```
 
-Use the selected local models and external integrations only where their licences and service eligibility permit. The app has no hosted inference fallback. A missing optional runtime leaves its feature unavailable.
+Use models and external integrations under their applicable licences and account eligibility. Optional runtimes and model weights are supplied separately. The app has no hosted inference fallback.
 
-## Test and benchmark
+## Verify
 
 ```sh
 node --test academic.test.mjs
-python3 -m unittest test_server test_media_coding test_jobs -v
+python3 -m unittest test_server test_media_coding test_jobs test_routing -v
 node benchmark.mjs
 python3 -m unittest test_ui -v
+ALILM_BROWSER=webkit python3 -m unittest test_ui -v
 ```
 
-Python integration tests use Pillow, ReportLab, OpenSSL, Git, Node, Tesseract (English), DejaVu Sans and pdftotext. Browser tests use Python Playwright with Chromium installed. Set ALILM_CHROMIUM to use an existing Chromium executable. The browser suite includes persistence, retrieval, indexing, recall app export and viewport checks. Physical iPad Safari testing is outstanding.
+Python integration tests use Pillow, ReportLab, OpenSSL, Git, Node, Tesseract English data, DejaVu Sans and Poppler. Browser tests require Playwright Python and its installed browsers. ALILM_CHROMIUM can point to an existing Chromium executable. The optional live tests and benchmark commands are listed in [BENCHMARKS.md](BENCHMARKS.md).

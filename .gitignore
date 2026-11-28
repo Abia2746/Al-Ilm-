@@ -4,3 +4,4 @@ device-runtime/
 *.gguf
 *.safetensors
 *.pem
+.ruff_cache/

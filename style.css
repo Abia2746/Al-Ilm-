@@ -306,3 +306,23 @@ aside {
     grid-template-columns: 1fr 1.4fr;
   }
 }
+figure {
+  margin: 1rem 0;
+  padding: 1rem;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+}
+figcaption {
+  font-weight: 650;
+  margin-bottom: 0.6rem;
+}
+.bin {
+  display: grid;
+  grid-template-columns: minmax(5em, 1fr) 3fr 3em;
+  gap: 0.6rem;
+  align-items: center;
+}
+.bin meter {
+  width: 100%;
+}

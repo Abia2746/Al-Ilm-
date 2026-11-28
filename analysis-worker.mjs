@@ -1,4 +1,4 @@
-export function summarizeCSV(text) {
+export function analyseCSV(text) {
   if (text.length > 500000) throw Error('CSV limit is 500,000 characters.');
   const rows = [];
   let row = [],
@@ -38,7 +38,8 @@ export function summarizeCSV(text) {
   const [headers, ...data] = rows;
   if (!data.length || data.some((r) => r.length !== headers.length))
     throw Error('Use a header and equal-width data rows.');
-  return headers.map((name, col) => {
+  const distributions = [];
+  const summaries = headers.map((name, col) => {
     const values = data
       .map((r) => r[col].trim())
       .filter(Boolean)
@@ -53,6 +54,21 @@ export function summarizeCSV(text) {
       max = Math.max(max, v);
       sum += v / values.length;
     }
+    const n = min === max ? 1 : Math.min(8, Math.ceil(Math.sqrt(values.length)));
+    const bins = Array(n).fill(0);
+    for (const value of values) {
+      const position = (value / 2 - min / 2) / (max / 2 - min / 2);
+      bins[
+        n === 1 || !Number.isFinite(position)
+          ? 0
+          : Math.min(n - 1, Math.max(0, Math.floor(position * n)))
+      ]++;
+    }
+    const edge = (i) => min * (1 - i / n) + max * (i / n);
+    distributions.push({
+      name,
+      bins: bins.map((count, i) => ({ low: edge(i), high: edge(i + 1), count })),
+    });
     return [
       name,
       String(values.length),
@@ -61,11 +77,15 @@ export function summarizeCSV(text) {
       String(Number(sum.toPrecision(8))),
     ];
   });
+  return { rows: summaries, distributions };
+}
+export function summarizeCSV(text) {
+  return analyseCSV(text).rows;
 }
 if (typeof self !== 'undefined' && typeof document === 'undefined')
   self.onmessage = (e) => {
     try {
-      self.postMessage({ rows: summarizeCSV(e.data) });
+      self.postMessage(analyseCSV(e.data));
     } catch (err) {
       self.postMessage({ error: err.message });
     }

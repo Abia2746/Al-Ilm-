@@ -31,6 +31,7 @@ STATIC = {
             "device.mjs",
             "device-runtime/wllama.js",
             "device-runtime/wllama.wasm",
+            "device-runtime/compat.wasm",
             "builder.mjs",
             "research.mjs",
             "computer.mjs",

@@ -184,3 +184,46 @@ test('study coach ranks missed and overdue cards while respecting future due dat
     c = { q: 'wait', due: now + 10 };
   assert.deepEqual(reviewQueue([a, c, b], now), [b, a]);
 });
+import { analyseCSV } from './analysis-worker.mjs';
+test('histograms include endpoints, exclude missing values and conserve counts', () => {
+  const result = analyseCSV('n,k\n1,abc\n2,def\n2,ghi\n3,jkl');
+  const d = result.distributions[0];
+  assert.equal(d.name, 'n');
+  assert.equal(result.distributions.length, 1);
+  assert.deepEqual(
+    d.bins.map((b) => b.count),
+    [1, 3],
+  );
+  assert.equal(d.bins[1].high, 3);
+  assert.equal(analyseCSV('x\n5\n5').distributions[0].bins[0].count, 2);
+});
+import { restoreProjects } from './workspace-data.mjs';
+test('restores current and legacy projects and rejects hostile source links', () => {
+  const p = fresh('Revision');
+  p.notes.push('A note');
+  const raw = () => JSON.stringify({ selected: 0, projects: [p] });
+  assert.deepEqual(restoreProjects(raw(), validateResponse)[0].notes, p.notes);
+  assert.deepEqual(restoreProjects('{"notes":["old"],"cards":[]}', validateResponse)[0].notes, [
+    'old',
+  ]);
+  p.sources.push({ title: 'Test', text: 'x', url: 'javascript:alert(1)' });
+  assert.throws(() => restoreProjects(raw(), validateResponse));
+});
+import { verifyDOI } from './research.mjs';
+test('DOI verification checks the registered identifier and compares the supplied title', async () => {
+  const get = async () => ({
+    ok: true,
+    json: async () => ({
+      message: {
+        DOI: '10.1234/example',
+        title: ['Study Design'],
+        author: [{ given: 'A', family: 'Smith' }],
+      },
+    }),
+  });
+  const out = await verifyDOI('https://doi.org/10.1234/example', 'Study design!', get);
+  assert.equal(out.match, true);
+  assert.equal(out.authors, 'A Smith');
+  assert.equal((await verifyDOI('10.1234/example', 'Other title', get)).match, false);
+  await assert.rejects(() => verifyDOI('10.1234/wrong', '', get));
+});

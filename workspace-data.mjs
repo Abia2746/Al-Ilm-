@@ -85,3 +85,79 @@ export function completeTask(task, now = Date.now()) {
   }
   return { ...task, done: !task.done, alerted: false };
 }
+
+// Merge a validated local backup as new projects, preserving existing projects.
+export function restoreProjects(raw, validateBlocks) {
+  if (typeof raw !== 'string' || raw.length > 6000000) throw Error('Backup exceeds 6 MB.');
+  const root = JSON.parse(raw);
+  const imported = loadWorkspace({
+    getItem: (k) =>
+      k === storageKey && root.projects ? raw : k === 'alilm-v1' && !root.projects ? raw : null,
+  });
+  function requireValue(ok) {
+    if (!ok) throw Error('Invalid workspace backup.');
+  }
+  const string = (x) => typeof x === 'string',
+    number = (x) => Number.isFinite(x);
+  requireValue(root.projects || (Array.isArray(root.notes) && Array.isArray(root.cards)));
+  function conversation(chat) {
+    requireValue(Array.isArray(chat));
+    for (const m of chat) {
+      if (m.role === 'assistant') {
+        requireValue(string(m.model));
+        validateBlocks({ blocks: m.blocks });
+      } else requireValue(m.role === 'user' && string(m.content));
+    }
+    requireValue(!chat.length || chat[0].role === 'user');
+  }
+  for (const p of imported.projects) {
+    requireValue(p.notes.every(string));
+    requireValue(
+      p.cards.every((c) => string(c.q) && string(c.a) && number(c.known) && number(c.missed)),
+    );
+    requireValue(
+      p.sources.every(
+        (s) =>
+          string(s.title) &&
+          string(s.text) &&
+          (!s.url || /^https:\/\/en\.wikipedia\.org\/w\/index\.php\?oldid=\d+$/.test(s.url)),
+      ),
+    );
+    requireValue(
+      p.papers.every(
+        (s) =>
+          string(s.title) &&
+          string(s.year) &&
+          Array.isArray(s.rows) &&
+          s.rows.every(
+            (r) =>
+              string(r.id) && string(r.topic) && string(r.text) && (!r.scheme || string(r.scheme)),
+          ),
+      ),
+    );
+    requireValue(
+      p.tasks.every(
+        (t) =>
+          string(t.id) &&
+          /^[a-z0-9-]+$/i.test(t.id) &&
+          string(t.name) &&
+          number(t.time) &&
+          t.time >= 0,
+      ),
+    );
+    conversation(p.chat);
+    if (p.threads) {
+      requireValue(Array.isArray(p.threads));
+      for (const t of p.threads) {
+        requireValue(string(t.title));
+        conversation(t.chat);
+      }
+    }
+    if (p.jobs)
+      requireValue(
+        Array.isArray(p.jobs) &&
+          p.jobs.every((j) => /^[a-zA-Z0-9_-]+$/.test(j.ticket) && number(j.time)),
+      );
+  }
+  return imported.projects;
+}

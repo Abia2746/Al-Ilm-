@@ -266,3 +266,25 @@ class WorkspaceBrowser(unittest.TestCase):
         self.page.get_by_text("Conversations", exact=True).click()
         self.click("First topic")
         self.page.get_by_text("A response", exact=True).wait_for()
+
+    def test_backup_restore(self):
+        import json
+
+        self.click("Settings")
+        self.page.get_by_label("Workspace backup to restore").set_input_files(
+            {
+                "name": "backup.json",
+                "mimeType": "application/json",
+                "buffer": json.dumps(
+                    {"notes": ["Restored idea"], "cards": []}
+                ).encode(),
+            }
+        )
+        self.click("Import as new projects")
+        self.page.get_by_role("status").get_by_text("Imported 1 projects.").wait_for()
+        self.click("Notebook")
+        self.assertEqual(
+            self.page.get_by_label("Note 1").input_value(), "Restored idea"
+        )
+        self.page.get_by_label("Project", exact=True).select_option("0")
+        self.assertEqual(self.page.locator("article").count(), 0)

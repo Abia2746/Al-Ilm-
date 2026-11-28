@@ -1,7 +1,8 @@
+import { restoreProjects } from './workspace-data.mjs';
 import { subjects, topics } from './topics.mjs';
 import { loadDevice, deviceChat, unloadDevice, deviceModel } from './device.mjs';
 import { buildApp } from './builder.mjs';
-import { searchWikipedia } from './research.mjs';
+import { searchWikipedia, verifyDOI } from './research.mjs';
 import { readingSession, inertDocument } from './computer.mjs';
 import {
   fresh,
@@ -10,7 +11,7 @@ import {
   calendarEvent,
   completeTask,
 } from './workspace-data.mjs';
-import { generateLocal, modes, renderBlocks } from './engine.mjs';
+import { generateLocal, modes, renderBlocks, validateResponse } from './engine.mjs';
 import { indexPaper, evidence, review, checkFindings, reviewQueue } from './academic.mjs';
 
 const $ = (id) => document.getElementById(id),
@@ -328,7 +329,9 @@ function chat() {
   el(
     composer,
     'small',
-    deviceModel() ? 'On-device model · ' + deviceModel() : 'Processed on your personal host.',
+    deviceModel()
+      ? 'On-device model · ' + deviceModel()
+      : 'Uses your configured host model. For on-device chat, load a GGUF in Settings.',
   );
 }
 function notebook() {
@@ -567,13 +570,11 @@ function papers() {
           });
           const feedback = el(d, 'div');
           button(d, 'Request criterion-by-criterion feedback', async () => {
-            const hits = row.scheme
-              .split('\n')
-              .map((quote, i) => ({
-                title: paper.title + ' · Q' + row.id + ' scheme',
-                line: i + 1,
-                quote,
-              }));
+            const hits = row.scheme.split('\n').map((quote, i) => ({
+              title: paper.title + ' · Q' + row.id + ' scheme',
+              line: i + 1,
+              quote,
+            }));
             await citedAnalysis(
               'examiner',
               { question: row.text, answer: needed(draft) },
@@ -661,6 +662,32 @@ function research() {
         if (p === project() && active === 'Source research') show(active);
       });
     }
+  });
+  const registry = el(panel, 'details');
+  el(registry, 'summary', 'Verify a scholarly citation');
+  const doi = input(registry, 'DOI to check with Crossref', 'text'),
+    expected = input(registry, 'Expected title (optional)', 'text'),
+    verified = el(registry, 'div');
+  button(registry, 'Check DOI', async () => {
+    const item = await verifyDOI(needed(doi), expected.value);
+    verified.replaceChildren();
+    el(verified, 'strong', item.title);
+    note(verified, [item.authors, item.year].filter(Boolean).join(' · '));
+    note(
+      verified,
+      item.match === null
+        ? 'DOI matches a Crossref record.'
+        : item.match
+          ? 'DOI and title match the registry.'
+          : 'The supplied title differs from the registered title.',
+    );
+    const link = el(verified, 'a', 'Open DOI');
+    link.href = item.url;
+    link.target = '_blank';
+    link.rel = 'noreferrer';
+    button(verified, 'Download citation', () =>
+      download('citation.json', JSON.stringify(item, null, 2), 'application/json'),
+    );
   });
   for (const src of p.sources) {
     const d = el(panel, 'details');
@@ -810,6 +837,37 @@ function dataLab() {
         renderBlocks(output, [
           { type: 'table', headers: ['Column', 'Count', 'Min', 'Max', 'Mean'], rows: result.rows },
         ]);
+        if (result.distributions.length) {
+          const select = choice(
+              output,
+              'Distribution',
+              result.distributions.map((d) => d.name),
+            ),
+            chart = el(output, 'figure');
+          function plot() {
+            chart.replaceChildren();
+            const { name, bins } = result.distributions[select.selectedIndex];
+            el(chart, 'figcaption', name + ' · frequency distribution');
+            const peak = Math.max(...bins.map((b) => b.count));
+            for (const bin of bins) {
+              const row = el(chart, 'div');
+              row.className = 'bin';
+              const range =
+                Number(bin.low.toPrecision(5)) + ' – ' + Number(bin.high.toPrecision(5));
+              el(row, 'span', range);
+              const meter = el(row, 'meter');
+              meter.max = peak;
+              meter.value = bin.count;
+              meter.setAttribute('aria-label', range);
+              el(row, 'span', String(bin.count));
+            }
+          }
+          select.onchange = plot;
+          plot();
+        }
+        button(output, 'Download analysis', () =>
+          download('analysis.json', JSON.stringify(result, null, 2), 'application/json'),
+        );
       } finally {
         worker.terminate();
       }
@@ -1011,6 +1069,12 @@ function images() {
     note(history, out.text);
     query.value = '';
   });
+  el(panel, 'h2', 'Experimental image generation');
+  el(
+    panel,
+    'small',
+    'Requires a compatible diffusion model and sufficient host memory. The CPU preview exceeded the tested five-minute budget.',
+  );
   const prompt = input(panel, 'Image generation prompt'),
     quality = choice(panel, 'Image size', ['Preview', 'Standard']);
   button(panel, 'Generate on personal host', async () => {
@@ -1174,6 +1238,19 @@ function settings() {
   button(panel, 'Export workspace', () =>
     download('al-ilm-data.json', JSON.stringify(data, null, 2), 'application/json'),
   );
+  const backup = input(panel, 'Workspace backup to restore', 'file');
+  backup.accept = '.json';
+  button(panel, 'Import as new projects', async () => {
+    const file = backup.files[0];
+    if (!file || file.size > 6000000) throw Error('Select a workspace JSON backup under 6 MB.');
+    const additions = restoreProjects(await file.text(), validateResponse);
+    const next = { selected: data.projects.length, projects: [...data.projects, ...additions] };
+    localStorage.setItem(key, JSON.stringify(next));
+    data = next;
+    projects();
+    show('Settings');
+    status.textContent = 'Imported ' + additions.length + ' projects.';
+  });
   button(panel, 'Delete local data', () => {
     if (confirm('Permanently delete every Al-ʿIlm project on this device?')) {
       localStorage.removeItem(key);

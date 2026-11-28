@@ -37,6 +37,7 @@ export async function loadDevice(file) {
     { cacheManager: new module.CacheManager([sessionStorage]) },
   );
   try {
+    engine.setCompat({ wasm: new URL('./device-runtime/compat.wasm', import.meta.url).href });
     await engine.loadModel([file], { n_ctx: 1024, n_threads: 1, n_gpu_layers: 0 });
     runtime = engine;
     modelName = file.name;

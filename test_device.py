@@ -50,6 +50,14 @@ class DeviceChat(unittest.TestCase):
                         "Paris", exact=False
                     ).wait_for(timeout=180000)
                     self.assertFalse(any(method == "POST" for method, url in requests))
+                    origin = "http://127.0.0.1:" + str(server.server_port) + "/"
+                    external = [
+                        url
+                        for _, url in requests
+                        if url.startswith(("http:", "https:"))
+                        and not url.startswith(origin)
+                    ]
+                    self.assertEqual(external, [])
                 finally:
                     browser.close()
         finally:

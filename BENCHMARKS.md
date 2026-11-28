@@ -1,0 +1,69 @@
+# Al-ʿIlm test and benchmark record
+
+Measured on 28 November 2026 in a Linux CPU environment. The private app has no hosted inference fallback. These results apply to the indicated workloads and models. No frontier-model comparison, physical iPad test or independent examiner study was performed.
+
+## Functional checks
+
+| Suite | Observed result |
+|---|---|
+| JavaScript unit and regression suite | 23 passed. Includes PDF layout identifiers, scheme joins, source validation, DOI/title comparison, study intervals, histogram totals, recurring tasks, backup import and permission scopes. |
+| Python core integration suite | 19 passed. Includes real PDF extraction and scanned-page OCR, HTTPS authentication, host/origin checks, queue recovery, Git patch validation and exact arithmetic. |
+| Browser workflows | 14 scenarios in Chromium and WebKit. Includes chat follow-up, project isolation, opt-in memory, restored backups, artifact downloads, CSV worker, reading permissions, persistent notes after the host is shut down and responsive widths from 390 to 1024 CSS pixels. |
+| Host text-model integrations | Six passed using Qwen2.5-1.5B-Instruct Q4_K_M. Exercised chat through the browser, research citation attachment, examiner feedback, app specification generation, scheduled recall-card generation and a real model-generated Git patch. |
+| On-device inference | Chromium and WebKit loaded SmolLM2-360M-Instruct Q4_K_M from a selected file and generated the answer locally. Request inspection checked zero POST requests and no external HTTP origins. WebKit uses a separately bundled, same-origin compatibility runtime. |
+| Vision and conversation | SmolVLM-256M identified the colour of a red circle and correctly answered the follow-up asking for its shape. Two turns from one simple generated image provide a functional check only. |
+| Speech | The English tiny model transcribed a synthetic sentence exactly with two of three tested Flite voices. The third voice was poorly recognised. A separate human-read benchmark is below. |
+| Research providers | A live Wikipedia search returned four extracts with permanent revision links. A live Crossref lookup resolved the registered title and year of DOI 10.1037/h0043158. These checks establish retrieval/provenance. A citation’s support for a particular interpretation needs separate evaluation. |
+
+## Image-generation result
+
+Stable Diffusion 1.5 was exercised with real local safetensors weights and its safety checker. Earlier 512-pixel and full-pipeline CPU runs were killed. After separating loading stages and using FP16 weights, a 256-pixel, eight-step preview still exceeded a 300-second test limit. No successful generated image was verified. The app labels generation experimental and isolates it in a time-limited child process. OCR and visual conversations have separate passing tests.
+
+## Text-model benchmark
+
+Six short prompts cover addition, factual recall, decimal comparison, a word problem, extraction from a provided note and alphabetical ordering. Exact match ignores case, trailing full stops and redundant whitespace. An answer with correct reasoning but additional words can fail. Runs include model startup and warm filesystem caches.
+
+| Runtime | Exact matches | Median wall time |
+|---|---:|---:|
+| SmolLM2-360M-Instruct Q4_K_M, model only | 2/6 | 1.85 s |
+| Qwen2.5-1.5B-Instruct Q4_K_M, model only | 5/6 | 3.83 s |
+| Qwen2.5-1.5B-Instruct Q4_K_M plus the app's deterministic arithmetic route | 6/6 | 3.82 s |
+
+The smaller model gave the wrong decimal comparison and counter total. Qwen selected the correct larger decimal but added explanatory text. These prompts were available during development. They do not establish broad academic reasoning quality.
+
+Model file SHA-256 digests from the measured run:
+
+- SmolLM2: `2fa3f013dcdd7b99f9b237717fa0b12d75bbb89984cc1274be1471a465bac9c2`
+- Qwen2.5: `6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e`
+
+## Past-paper benchmark
+
+The 16-question regression paper produced 16 correct question extractions, mark values and shuffled scheme joins. Topic classification improved from 13/16 to 16/16 after expanding the taxonomy using these examples. One measured 100-run loop on the final taxonomy gave a median of 0.68 ms and a 95th percentile of 1.76 ms for indexing the prepared text. PDF extraction, OCR and rendering are excluded.
+
+An additional set of 18 authored prompts across Psychology, Sociology and Law produced **14 correct topics, four abstentions and zero wrong assignments**. Both sets are synthetic. An independent authorised corpus with human-labelled topics, scheme links and ambiguous items is still needed. Generated text-layer and image-only PDF files exercise the extraction code separately.
+
+## Speech benchmark
+
+The first five validation rows in the public LibriSpeech dummy clean subset were converted to WebM/Opus, passed through the same host transcription function as browser recordings and compared with the supplied transcripts. With faster-whisper tiny.en, there were **14 word edits across 151 reference words**, a **9.27% word-error rate**, in 6.72 seconds for the five clips. Eleven edits came from the fifth clip. This tiny, single-reader sample does not measure classroom noise, iPad microphones or other accents.
+
+## Reproduce optional integrations
+
+Use local weights and prepare the optional runtimes as described in README.md. The speech corpus and model files are separate from the repository.
+
+```sh
+ALILM_GGUF=/path/to/model.gguf python3 benchmark_model.py
+ALILM_GGUF=/path/to/model.gguf python3 benchmark_model.py --routed
+ALILM_GGUF=/path/to/model.gguf python3 -m unittest test_live_model -v
+ALILM_DEVICE_GGUF=/path/to/model.gguf python3 -m unittest test_device -v
+ALILM_BROWSER=webkit ALILM_DEVICE_GGUF=/path/to/model.gguf python3 -m unittest test_device -v
+ALILM_WHISPER_MODEL=/path/to/whisper python3 -m unittest test_live_speech -v
+ALILM_WHISPER_MODEL=/path/to/whisper python3 benchmark_speech.py /path/to/validation.parquet
+ALILM_VISION_DIR=/path/to/vision-model python3 -m unittest test_live_vision -v
+ALILM_DIFFUSION_DIR=/path/to/stable-diffusion python3 -m unittest test_live_image -v
+```
+
+The speech benchmark additionally requires pyarrow. For the measured vision test, the CPU stack used Transformers 4.57.6 with compatible torchvision, processor/tokenizer files and safetensors weights. Browser automation used Chromium and Linux WebKit 26.5. Host chip, browser version, available RAM and context length affect latency.
+
+## Remaining release evidence
+
+The local GitHub publishing adapter was exercised against a test Git repository and a fixture remote client. Actual commits to Al-ʿIlm during development used the GitHub connector. An authenticated run from the product and the optional no-network Docker test runner remain unverified. AQA feedback has no teacher-calibrated grading accuracy. Physical iPad microphone, Safari memory pressure, share sheets, and unattended device notifications remain unverified.
