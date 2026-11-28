@@ -511,6 +511,11 @@ function githubConnectPanel(parent,suggested=''){
       const setup=el(output,'a','Developer setup');setup.href='https://github.com/Abia2746/Al-Ilm-/blob/main/README.md#optional-github-account-connection-streamlit';setup.target='_blank';setup.rel='noopener noreferrer';
       return;
     }
+    if(state.pending&&!state.connected){
+      note(output,'A previous authorization is still pending. Restart it here if you left the original connection screen.');
+      button(output,'Restart connection',async()=>{await call({action:'disconnect'});await load();});
+      return;
+    }
     if(!state.connected){
       note(output,'Connect your GitHub account to choose authorized repositories and publish reviewed changes.');
       button(output,'Connect',start,true);
