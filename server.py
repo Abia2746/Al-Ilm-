@@ -253,9 +253,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/office/read":
                 from office import extract_file
 
-                result = {
-                    "text": extract_file(self.headers.get("X-Office-Format"), data)
-                }
+                extracted = extract_file(self.headers.get("X-Office-Format"), data, self.headers.get("X-Structured-Data") == "yes")
+                result = extracted if isinstance(extracted, dict) else {"text": extracted}
             elif self.path == "/api/pdf":
                 from documents import extract_pdf
 
