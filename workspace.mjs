@@ -11,6 +11,8 @@ import {
   publicSearchQuery,
   validSearchLink,
   websiteURLs,
+  rankedWebsiteLinks,
+  wantsWebsiteNavigation,
   aqaPaperPairs,
   verifyDOI,
 } from './research.mjs';
@@ -646,13 +648,26 @@ function chat() {
             catch(err){failures.push(url+' — '+err.message);}
           }
           if(abort.signal.aborted)throw new DOMException('Stopped','AbortError');
+          let followed=0;
+          if(wantsWebsiteNavigation(prompt)&&pages.length){
+            const roots=[...urls,...pages.map(page=>page.url)];
+            const candidates=rankedWebsiteLinks(prompt,pages.flatMap(page=>page.links||[]),roots,true).filter(link=>link.score>0).slice(0,Math.min(3,5-pages.length));
+            if(candidates.length&&confirm('Read these additional relevant pages on the same website?\n\n'+candidates.map(link=>link.title+' — '+link.url).join('\n'))){
+              for(const candidate of candidates){
+                if(abort.signal.aborted)throw new DOMException('Stopped','AbortError');
+                status.textContent='Reading related page '+(followed+1)+' of '+candidates.length+'…';
+                try{pages.push(await window.alIlmCloud.readWebsite(candidate.url));followed++;}
+                catch(err){failures.push(candidate.url+' — '+err.message);}
+              }
+            }
+          }
+          if(abort.signal.aborted)throw new DOMException('Stopped','AbortError');
           const links=pages.flatMap(page=>page.links||[]);
-          const seenLinks=new Set(urls);
-          discoveredLinks=links.filter(link=>{if(!validSearchLink(link.url)||seenLinks.has(link.url))return false;seenLinks.add(link.url);return true;}).sort((a,b)=>Number(/paper|mark scheme|assessment|\.pdf|_pdf/i.test(b.title+' '+b.url))-Number(/paper|mark scheme|assessment|\.pdf|_pdf/i.test(a.title+' '+a.url))).slice(0,20).map(link=>({url:link.url,title:(link.title||link.url).slice(0,300)}));
+          discoveredLinks=rankedWebsiteLinks(prompt,links,[...urls,...pages.map(page=>page.url)]).slice(0,20).map(({url,title})=>({url,title}));
           discoveredPairs=aqaPaperPairs([...links,...pages.map(page=>({url:page.url,title:page.title}))]).slice(0,12);
-          toolSources=pages.filter(page=>validSearchLink(page.url)).slice(0,3).map(page=>({title:page.title.slice(0,300),url:page.url,quote:relevantExcerpt(prompt,page.text,800),provider:page.kind==='pdf'?'PDF text':'Website text',date:''}));
+          toolSources=pages.filter(page=>validSearchLink(page.url)).slice(0,4).map(page=>({title:page.title.slice(0,300),url:page.url,quote:relevantExcerpt(prompt,page.text,800),provider:page.kind==='pdf'?'PDF text':'Website text',date:''}));
           model='Website reader · extracted evidence';
-          modelBlocks=[{type:'paragraph',text:'Read '+pages.length+' of '+urls.length+' supplied URLs. '+(pages.some(p=>p.truncated)?'Some document text was truncated. ':'')+'The following are selected text passages, not verified summaries.'},
+          modelBlocks=[{type:'paragraph',text:'Read '+(pages.length-followed)+' of '+urls.length+' supplied URLs and '+followed+' related pages. '+(pages.some(p=>p.truncated)?'Some document text was truncated. ':'')+'The following are selected text passages, not verified summaries.'},
             ...toolSources.flatMap((h,i)=>[{type:'heading',text:'Source '+(i+1)+' · '+h.title},{type:'paragraph',text:h.quote}])];
           if(discoveredPairs.length)modelBlocks.push({type:'heading',text:'Matched AQA paper and mark scheme candidates'},{type:'table',headers:['Subject','Component','Session'],rows:discoveredPairs.map(pair=>[pair.subject,pair.code,pair.session])},{type:'paragraph',text:'Use Import paper pair below to inspect and index a selected pair in your personal question bank. Filename matching is provisional; verify the contents.'});
           const pdfLinks=links.filter(link=>/(?:\.pdf|_pdf)(?:[?#]|$)/i.test(link.url)&&validSearchLink(link.url)).slice(0,15);
@@ -735,7 +750,7 @@ function chat() {
         send.disabled = false;
         const current = $('send-chat');
         if (current) current.disabled = false;
-        if (/^(Waiting for local model|Responding ·|Preparing local AI|Downloading free local AI|Loading local AI|Loading advanced local AI|Searching public sources|Reading website)/.test(status.textContent)) status.textContent = '';
+        if (/^(Waiting for local model|Responding ·|Preparing local AI|Downloading free local AI|Loading local AI|Loading advanced local AI|Searching public sources|Reading website|Reading related page)/.test(status.textContent)) status.textContent = '';
       }
     },
     true,
