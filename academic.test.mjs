@@ -368,3 +368,36 @@ test('scholarly discovery imports DOI-linked abstract text and round-trips in a 
     'https://doi.org/10.1234/abc',
   );
 });
+
+import { researchBrief, briefText } from './research.mjs';
+test('research brief keeps source provenance and discloses partial provider failure', async () => {
+  const source = {
+    title: 'Study',
+    url: 'https://doi.org/10.1234/test',
+    text: 'Introduction\nMemory shapes recall.',
+  };
+  const report = await researchBrief(
+    'How does recall work?',
+    [
+      { name: 'Registry', search: async () => [source, source] },
+      {
+        name: 'Other',
+        search: async () => {
+          throw Error('offline');
+        },
+      },
+    ],
+    evidence,
+  );
+  assert.equal(report.discovered, 1);
+  assert.deepEqual(report.failed, ['Other']);
+  assert.equal(report.hits[0].line, 2);
+  const reportText = briefText(report, [{ ...report.hits[0], claim: 'Interpretation' }]);
+  for (const txt of [
+    'Unavailable providers: Other',
+    'Interpretation [1]',
+    source.url,
+    'Memory shapes recall.',
+  ])
+    assert.ok(reportText.includes(txt));
+});

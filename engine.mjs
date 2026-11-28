@@ -77,3 +77,97 @@ export function renderBlocks(parent, blocks) {
     }
   }
 }
+
+export function interactiveTables(parent) {
+  const doc = parent.ownerDocument;
+  for (const table of parent.querySelectorAll('table')) {
+    const body = table.tBodies[0],
+      head = table.tHead?.rows[0];
+    if (!head || !body || body.rows.length < 2 || body.rows.length > 200) continue;
+    const rows = Array.from(body.rows),
+      names = Array.from(head.cells, (c) => c.textContent);
+    const columns = names.map((_, i) =>
+      rows.every(
+        (r) =>
+          /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(r.cells[i]?.textContent.trim()) &&
+          Number.isFinite(Number(r.cells[i].textContent)),
+      ),
+    );
+    let direction = 1,
+      column = -1;
+    const chart = doc.createElement('figure');
+    const controls = doc.createElement('details');
+    function draw(index) {
+      chart.replaceChildren();
+      const caption = doc.createElement('figcaption');
+      caption.textContent = names[index];
+      chart.append(caption);
+      const labelColumn = columns.findIndex((n) => !n);
+      const peak = Math.max(...rows.map((r) => Math.abs(Number(r.cells[index].textContent)))) || 1;
+      for (const r of body.rows) {
+        const value = Number(r.cells[index].textContent);
+        const line = doc.createElement('div');
+        line.className = 'chart-row';
+        const label = doc.createElement('span');
+        label.textContent =
+          labelColumn < 0 ? 'Row ' + (rows.indexOf(r) + 1) : r.cells[labelColumn].textContent;
+        const plot = doc.createElement('span');
+        plot.className = 'chart-axis';
+        const bar = doc.createElement('span');
+        bar.className = 'chart-bar';
+        bar.style.width = (Math.abs(value) / peak) * 50 + '%';
+        bar.style[value < 0 ? 'right' : 'left'] = '50%';
+        plot.append(bar);
+        plot.setAttribute('aria-hidden', 'true');
+        const output = doc.createElement('span');
+        output.textContent = r.cells[index].textContent;
+        line.append(label, plot, output);
+        chart.append(line);
+      }
+    }
+    const series = doc.createElement('select');
+    if (columns.some(Boolean)) {
+      const summary = doc.createElement('summary');
+      summary.textContent = 'Chart this table';
+      const label = doc.createElement('label');
+      label.textContent = 'Chart column';
+      columns.forEach((numeric, i) => {
+        if (numeric) {
+          const option = doc.createElement('option');
+          option.value = String(i);
+          option.textContent = names[i];
+          series.append(option);
+        }
+      });
+      label.append(series);
+      controls.append(summary, label, chart);
+      table.after(controls);
+      controls.ontoggle = () => {
+        if (controls.open) draw(Number(series.value));
+      };
+      series.onchange = () => draw(Number(series.value));
+    }
+    Array.from(head.cells).forEach((cell, i) => {
+      const sort = doc.createElement('button');
+      sort.type = 'button';
+      sort.textContent = names[i];
+      sort.setAttribute('aria-label', 'Sort by ' + names[i]);
+      cell.replaceChildren(sort);
+      sort.onclick = () => {
+        direction = column === i ? -direction : 1;
+        column = i;
+        for (const th of head.cells) th.removeAttribute('aria-sort');
+        cell.setAttribute('aria-sort', direction === 1 ? 'ascending' : 'descending');
+        const sorted = [...rows].sort(
+          (a, b) =>
+            direction *
+            (columns[i]
+              ? Number(a.cells[i].textContent) - Number(b.cells[i].textContent)
+              : a.cells[i].textContent.localeCompare(b.cells[i].textContent)),
+        );
+        body.append(...sorted);
+        if (controls.open) draw(Number(series.value));
+      };
+    });
+  }
+}

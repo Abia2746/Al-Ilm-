@@ -2,7 +2,13 @@ import { restoreProjects } from './workspace-data.mjs';
 import { subjects, topics } from './topics.mjs';
 import { loadDevice, deviceChat, unloadDevice, deviceModel } from './device.mjs';
 import { buildApp } from './builder.mjs';
-import { searchScholarly, searchWikipedia, verifyDOI } from './research.mjs';
+import {
+  briefText,
+  researchBrief,
+  searchScholarly,
+  searchWikipedia,
+  verifyDOI,
+} from './research.mjs';
 import { readingSession, inertDocument } from './computer.mjs';
 import {
   fresh,
@@ -11,7 +17,13 @@ import {
   calendarEvent,
   completeTask,
 } from './workspace-data.mjs';
-import { generateLocal, modes, renderBlocks, validateResponse } from './engine.mjs';
+import {
+  generateLocal,
+  interactiveTables,
+  modes,
+  renderBlocks,
+  validateResponse,
+} from './engine.mjs';
 import {
   practiceSelection,
   practiceDocument,
@@ -246,6 +258,7 @@ function chat() {
     el(a, 'strong', m.role === 'user' ? 'You' : m.model);
     if (m.blocks) {
       renderBlocks(a, m.blocks);
+      interactiveTables(a);
       button(a, 'Branch from this reply', () => {
         if (busy) throw Error('Finish or stop the current response first.');
         const original = p.chatTitle || p.chat[0].content.slice(0, 60);
@@ -349,15 +362,13 @@ function chat() {
       ]
         .filter(Boolean)
         .join('\n');
-      const messages = p.chat
-        .slice(-16)
-        .map((m) => ({
-          role: m.role,
-          content:
-            m.role === 'user' && m.excerpt
-              ? m.content + '\nAttached source text:\n' + m.excerpt
-              : m.content || blockText(m.blocks),
-        }));
+      const messages = p.chat.slice(-16).map((m) => ({
+        role: m.role,
+        content:
+          m.role === 'user' && m.excerpt
+            ? m.content + '\nAttached source text:\n' + m.excerpt
+            : m.content || blockText(m.blocks),
+      }));
       messages.push({
         role: 'user',
         content: settings
@@ -596,6 +607,7 @@ async function citedAnalysis(kind, request, hits, target) {
       a.rel = 'noreferrer';
     }
   }
+  return findings;
 }
 function papers() {
   const subject = choice(panel, 'Subject', ['All subjects', ...Object.keys(subjects)]);
@@ -776,6 +788,65 @@ function research() {
       hits = evidence(query, p.sources);
     if (!hits.length) throw Error('No matching passages to cite.');
     await citedAnalysis('research', { query }, hits, out);
+  });
+  const briefPanel = el(panel, 'details');
+  el(briefPanel, 'summary', 'Research brief');
+  const publicQuestion = input(briefPanel, 'Public research question', 'search');
+  el(
+    briefPanel,
+    'small',
+    'Running a brief sends this question to Wikipedia and Crossref. Passages can be downloaded or interpreted by your local model.',
+  );
+  const briefResults = el(briefPanel, 'div');
+  button(briefPanel, 'Run source research', async () => {
+    const brief = await researchBrief(
+      needed(publicQuestion),
+      [
+        { name: 'Wikipedia', search: searchWikipedia },
+        { name: 'Crossref', search: searchScholarly },
+      ],
+      evidence,
+    );
+    briefResults.replaceChildren();
+    note(
+      briefResults,
+      brief.discovered + ' sources discovered · ' + brief.hits.length + ' matching passages',
+    );
+    if (brief.failed.length)
+      note(briefResults, 'Unavailable providers: ' + brief.failed.join(', '));
+    if (!brief.hits.length) return;
+    for (const hit of brief.hits) {
+      const item = el(briefResults, 'details');
+      el(item, 'summary', hit.title + ' · ' + hit.provider);
+      note(item, hit.quote);
+      const link = el(item, 'a', 'Inspect source');
+      link.href = hit.url;
+      link.target = '_blank';
+      link.rel = 'noreferrer';
+    }
+    let findings = [];
+    const interpretation = el(briefResults, 'div');
+    button(briefResults, 'Interpret brief with local model', async () => {
+      findings = await citedAnalysis(
+        'research',
+        { query: brief.query },
+        brief.hits,
+        interpretation,
+      );
+    });
+    button(briefResults, 'Download research brief', () =>
+      download('research-brief.txt', briefText(brief, findings), 'text/plain'),
+    );
+    button(briefResults, 'Edit brief as project page', () => {
+      (p.pages ??= []).push({
+        title: brief.query.slice(0, 200),
+        body: briefText(brief, findings),
+        history: [],
+      });
+      p.pageIndex = p.pages.length - 1;
+      save();
+      show('Artifacts');
+    });
   });
   const online = el(panel, 'details');
   el(online, 'summary', 'Find public sources');
@@ -1172,13 +1243,16 @@ function voice() {
     url,
     blob,
     disposed = false,
-    timer;
+    timer,
+    replyController;
   function release() {
     clearTimeout(timer);
     stream?.getTracks().forEach((t) => t.stop());
   }
   leaveView = () => {
     disposed = true;
+    replyController?.abort();
+    window.speechSynthesis?.cancel();
     if (recorder?.state === 'recording') recorder.stop();
     release();
     if (url) URL.revokeObjectURL(url);
@@ -1238,6 +1312,49 @@ function voice() {
     if (!blob) throw Error('Record a clip first.');
     output.value = (await api('dictate', blob, blob.type)).text;
   });
+  const playback = choice(panel, 'Voice reply playback', [
+    'Show reply',
+    'Speak reply using device voice',
+  ]);
+  const answer = el(panel, 'div');
+  button(panel, 'Ask using transcript', async () => {
+    const prompt = needed(output);
+    const turns = p.chat;
+    const messages = turns
+      .slice(-12)
+      .map((m) => ({ role: m.role, content: m.content || blockText(m.blocks) }));
+    messages.push({ role: 'user', content: prompt });
+    replyController = new AbortController();
+    answer.replaceChildren();
+    const live = note(answer, '');
+    try {
+      const result = await chatResponse(
+        { messages, mode: 'Auto' },
+        replyController.signal,
+        (delta) => live.append(document.createTextNode(delta)),
+      );
+      if (disposed) return;
+      const blocks = validateResponse(result.response);
+      turns.push(
+        { role: 'user', content: prompt },
+        { role: 'assistant', model: result.model, blocks },
+      );
+      save();
+      answer.replaceChildren();
+      renderBlocks(answer, blocks);
+      interactiveTables(answer);
+      if (playback.selectedIndex) readAloud(blockText(blocks));
+    } catch (err) {
+      if (err.name !== 'AbortError') throw err;
+      if (!disposed) answer.textContent = 'Voice reply stopped.';
+    } finally {
+      replyController = null;
+    }
+  });
+  button(panel, 'Stop voice reply', () => {
+    replyController?.abort();
+    window.speechSynthesis?.cancel();
+  });
   button(panel, 'Read aloud', () => readAloud(needed(output)));
   button(panel, 'Stop speech', () => window.speechSynthesis?.cancel());
   button(panel, 'Save transcript as note', () => {
@@ -1258,9 +1375,81 @@ function images() {
   let image = '',
     turns = [],
     version = 0;
+  const camera = el(panel, 'video');
+  camera.playsInline = true;
+  camera.muted = true;
+  camera.hidden = true;
+  let cameraStream,
+    captured,
+    closed = false;
+  function stopCamera() {
+    cameraStream?.getTracks().forEach((t) => t.stop());
+    cameraStream = null;
+    camera.srcObject = null;
+    camera.hidden = true;
+  }
+  leaveView = () => {
+    closed = true;
+    version++;
+    stopCamera();
+  };
+  button(panel, 'Open camera', async () => {
+    if (cameraStream) return;
+    if (!navigator.mediaDevices?.getUserMedia)
+      throw Error('Camera access requires HTTPS and a supported browser.');
+    const acquired = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' } },
+      audio: false,
+    });
+    if (closed) {
+      acquired.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    cameraStream = acquired;
+    camera.srcObject = acquired;
+    camera.hidden = false;
+    try {
+      await camera.play();
+    } catch (err) {
+      stopCamera();
+      throw err;
+    }
+  });
+  button(panel, 'Use camera frame', async () => {
+    if (!cameraStream || !camera.videoWidth)
+      throw Error('Open the camera and wait for the preview.');
+    const canvas = document.createElement('canvas'),
+      scale = Math.min(1, 1280 / Math.max(camera.videoWidth, camera.videoHeight));
+    canvas.width = Math.max(1, Math.round(camera.videoWidth * scale));
+    canvas.height = Math.max(1, Math.round(camera.videoHeight * scale));
+    canvas.getContext('2d').drawImage(camera, 0, 0, canvas.width, canvas.height);
+    const epoch = ++version;
+    stopCamera();
+    const frame = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+    if (closed || version !== epoch) return;
+    if (!frame) throw Error('Frame could not be captured.');
+    captured = frame;
+    upload.value = '';
+    turns = [];
+    history.replaceChildren();
+    transcript.value = '';
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (closed || version !== epoch) return;
+      image = reader.result.split(',')[1];
+      preview.src = reader.result;
+      preview.hidden = false;
+    };
+    image = '';
+    preview.hidden = true;
+    reader.readAsDataURL(frame);
+  });
+  button(panel, 'Close camera', stopCamera);
   upload.onchange = async () => {
     const epoch = ++version,
       file = upload.files[0];
+    captured = null;
+    stopCamera();
     image = '';
     preview.hidden = true;
     turns = [];
@@ -1287,7 +1476,8 @@ function images() {
     async () => {
       const epoch = version;
       if (!image) throw Error('Select an image first.');
-      const out = await api('ocr', upload.files[0], upload.files[0].type);
+      const selected = captured || upload.files[0];
+      const out = await api('ocr', selected, selected.type);
       if (epoch === version) transcript.value = out.text;
     },
     true,

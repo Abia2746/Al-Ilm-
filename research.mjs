@@ -129,3 +129,56 @@ export async function searchScholarly(query, request = fetch) {
   }
   return results;
 }
+
+export async function researchBrief(query, searches, rank) {
+  if (!query.trim() || query.length > 300)
+    throw Error('Enter a public research question up to 300 characters.');
+  const responses = await Promise.allSettled(searches.map((provider) => provider.search(query)));
+  const failed = [],
+    documents = new Map();
+  responses.forEach((response, i) => {
+    if (response.status === 'rejected') {
+      failed.push(searches[i].name);
+      return;
+    }
+    for (const source of response.value) {
+      if (!documents.has(source.url))
+        documents.set(source.url, { ...source, provider: searches[i].name });
+    }
+  });
+  const hits = [];
+  for (const source of documents.values()) {
+    // Long abstracts often arrive as one paragraph. Preserve the exact source span for inspection.
+    const found = rank(query, [source])[0];
+    if (found) hits.push({ ...found, provider: source.provider });
+  }
+  hits.sort((a, b) => b.score - a.score);
+  return { query, hits, failed, discovered: documents.size };
+}
+
+export function briefText(brief, findings = []) {
+  const lines = [
+    brief.query,
+    '',
+    brief.discovered + ' sources discovered; ' + brief.hits.length + ' matching passages.',
+  ];
+  if (brief.failed.length) lines.push('Unavailable providers: ' + brief.failed.join(', '));
+  if (findings.length) {
+    lines.push('', 'Model interpretations');
+    for (const item of findings) {
+      const index = brief.hits.findIndex((hit) => hit.url === item.url && hit.line === item.line);
+      if (index < 0) throw Error('A finding has no matching source.');
+      lines.push('- ' + item.claim + ' [' + (index + 1) + ']');
+    }
+  }
+  lines.push('', 'Source passages');
+  brief.hits.forEach((hit, i) =>
+    lines.push(
+      '',
+      i + 1 + '. ' + hit.title + ' · ' + hit.provider + ' · line ' + hit.line,
+      hit.url,
+      hit.quote,
+    ),
+  );
+  return lines.join('\n');
+}

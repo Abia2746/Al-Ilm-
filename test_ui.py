@@ -451,3 +451,105 @@ class WorkspaceBrowser(unittest.TestCase):
             "Earlier project conversation", requests[-1]["messages"][-1]["content"]
         )
         self.assertIn("Retrieval from memory.", requests[0]["messages"][-1]["content"])
+
+    def test_chat_interactive_signed_table(self):
+        import json
+
+        blocks = [
+            {
+                "type": "table",
+                "headers": ["Group", "Change"],
+                "rows": [["B", "10"], ["A", "-2"]],
+            }
+        ]
+        self.page.route(
+            "**/api/chat",
+            lambda r: r.fulfill(
+                content_type="application/json",
+                body=json.dumps(
+                    {"model": "Fixture", "response": json.dumps({"blocks": blocks})}
+                ),
+            ),
+        )
+        self.fill("Message", "Show the table")
+        self.click("Send to local model")
+        self.click("Sort by Change")
+        table = self.page.locator("article.assistant table")
+        self.assertEqual(table.locator("tbody tr").first.inner_text(), "A\t-2")
+        self.page.get_by_text("Chart this table").click()
+        bars = self.page.locator(".chart-bar")
+        self.assertEqual(bars.first.evaluate("el=>el.style.right"), "50%")
+        self.click("Sort by Change")
+        self.assertEqual(bars.first.evaluate("el=>el.style.left"), "50%")
+
+    def test_transcript_conversation(self):
+        import json
+
+        requests = []
+
+        def respond(route):
+            requests.append(route.request.post_data_json["messages"])
+            answer = (
+                "Spacing means leaving time between reviews."
+                if len(requests) == 1
+                else "Review again tomorrow."
+            )
+            route.fulfill(
+                content_type="application/json",
+                body=json.dumps(
+                    {
+                        "model": "fixture",
+                        "response": json.dumps(
+                            {"blocks": [{"type": "paragraph", "text": answer}]}
+                        ),
+                    }
+                ),
+            )
+
+        self.page.route("**/api/chat", respond)
+        self.click("Voice")
+        self.fill("Transcript or text to read", "What is spacing?")
+        self.click("Ask using transcript")
+        self.page.get_by_text(
+            "Spacing means leaving time between reviews.", exact=True
+        ).wait_for()
+        self.fill("Transcript or text to read", "Give me an example.")
+        self.click("Ask using transcript")
+        self.page.get_by_text("Review again tomorrow.").wait_for()
+        self.assertEqual(len(requests[1]), 3)
+        self.click("Chat")
+        self.page.get_by_text("Review again tomorrow.").wait_for()
+
+    def test_camera_frame_is_stopped_and_used_for_vision(self):
+        import json
+
+        self.page.evaluate("""() => {
+          const canvas=document.createElement('canvas');canvas.width=64;canvas.height=64;
+          canvas.getContext('2d').fillRect(0,0,64,64);
+          const stream=canvas.captureStream(5);window.cameraTestTrack=stream.getVideoTracks()[0];
+          Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>{setTimeout(()=>canvas.getContext('2d').fillRect(0,0,64,64),80);return stream;}});
+        }""") if os.getenv("ALILM_BROWSER") != "webkit" else self.skipTest(
+            "Chromium canvas-stream fixture"
+        )
+        self.click("Images")
+        self.click("Open camera")
+        self.page.wait_for_function("document.querySelector('video').videoWidth>0")
+        self.click("Use camera frame")
+        self.page.locator('img[alt="Selected image"]').wait_for(state="visible")
+        self.assertEqual(
+            self.page.evaluate("window.cameraTestTrack.readyState"), "ended"
+        )
+        seen = []
+
+        def vision(route):
+            seen.append(route.request.post_data_json["image"])
+            route.fulfill(
+                content_type="application/json",
+                body=json.dumps({"model": "Fixture", "text": "Captured frame."}),
+            )
+
+        self.page.route("**/api/vision", vision)
+        self.fill("Question about the image", "What is shown?")
+        self.click("Ask local vision model")
+        self.page.get_by_text("Captured frame.").wait_for()
+        self.assertTrue(seen[0].startswith("/9j/"))

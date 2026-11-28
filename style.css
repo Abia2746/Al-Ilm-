@@ -326,3 +326,38 @@ figcaption {
 .bin meter {
   width: 100%;
 }
+.chart-row {
+  display: grid;
+  grid-template-columns: minmax(3em, 1fr) minmax(4em, 2fr) auto;
+  gap: 0.6rem;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.chart-axis {
+  position: relative;
+  height: 0.85em;
+  background: linear-gradient(
+    to right,
+    transparent 49.7%,
+    currentColor 49.7% 50.3%,
+    transparent 50.3%
+  );
+}
+.chart-bar {
+  position: absolute;
+  height: 100%;
+  background: currentColor;
+  border-radius: 2px;
+}
+.message th button {
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  border: 0;
+  text-align: start;
+}
+#panel video {
+  max-width: 100%;
+  height: auto;
+  border-radius: 0.65rem;
+}
