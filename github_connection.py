@@ -177,8 +177,8 @@ def connection_action(session, payload, call=github_request, now=time.time):
         if not entry or entry.get("type")!="blob" or entry.get("mode") not in ("100644","100755") or not SHA.fullmatch(entry.get("sha","")):
             raise ValueError("Only existing regular files at the pinned commit are supported.")
         item=call(root+"/contents/"+quote(path,safe="/")+"?ref="+base,token=token)
-        if item.get("type")!="file" or item.get("encoding")!="base64" or item.get("sha")!=entry["sha"] or item.get("size",100001)>100000:
-            raise ValueError("The existing file must be a regular text file under 100 kB.")
+        if item.get("type")!="file" or item.get("encoding")!="base64" or item.get("sha")!=entry["sha"] or item.get("size",250001)>250000:
+            raise ValueError("The existing file must be a regular text file under 250 kB.")
         original=base64.b64decode(item["content"].replace("\n",""),validate=True).decode("utf-8")
         revised=payload.get("revised")
         review=prepare_source_change({"path":path,"original":original,"revised":revised})
