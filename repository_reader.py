@@ -66,19 +66,54 @@ def read_repository(payload, get=request_json):
         entries.sort(key=lambda x: x["path"])
         return {"repo": repo, "branch": branch, "commit": sha, "description": str(info.get("description") or "")[:500],
                 "files": entries[:300], "truncated": bool(listing.get("truncated") or len(entries)>300)}
-    if action == "file":
+    if action in ("file", "audit_file"):
+        max_bytes = 250000 if action == "audit_file" else 100000
         commit, path = payload.get("commit"), payload.get("path")
         if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit) or not regular_path(path):
             raise ValueError("Choose a regular file at a pinned commit.")
         item = get(root + "/contents/" + quote(path, safe="/") + "?ref=" + commit)
-        if not isinstance(item, dict) or item.get("type") != "file" or item.get("encoding") != "base64" or item.get("size", 100001) > 100000:
-            raise ValueError("Choose a UTF-8 text file under 100 kB.")
+        if not isinstance(item, dict) or item.get("type") != "file" or item.get("encoding") != "base64" or item.get("size", max_bytes + 1) > max_bytes:
+            raise ValueError(f"Choose a UTF-8 text file under {max_bytes // 1000} kB.")
         try:
             raw = base64.b64decode(item["content"].replace("\n", ""), validate=True)
-            if len(raw)>100000 or b"\x00" in raw:
+            if len(raw)>max_bytes or b"\x00" in raw:
                 raise ValueError()
             content = raw.decode("utf-8")
         except (ValueError, KeyError, UnicodeError):
             raise ValueError("File is not supported UTF-8 text.") from None
-        return {"repo":repo,"commit":commit,"path":path,"text":content}
+        result = {"repo":repo,"commit":commit,"path":path,"text":content}
+        if action == "audit_file":
+            result["facts"] = source_facts(path, content)
+        return result
     raise ValueError("Unsupported repository operation.")
+
+
+def source_facts(path, content):
+    """Report directly observable declarations and parse results; never execute source."""
+    import ast
+    facts = {"syntax": "Not syntax checked", "declarations": [], "imports": []}
+    if path.endswith(".py"):
+        try:
+            tree = ast.parse(content)
+        except (SyntaxError, ValueError, RecursionError) as exc:
+            facts["syntax"] = "Python parse failed: " + str(exc)[:200]
+            return facts
+        facts["syntax"] = "Python syntax parsed; behavior not tested"
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                facts["declarations"].append({"name":node.name[:120],"line":node.lineno})
+            elif isinstance(node, ast.Import):
+                facts["imports"].extend({"name":alias.name[:120],"line":node.lineno} for alias in node.names[:10])
+            elif isinstance(node, ast.ImportFrom):
+                facts["imports"].append({"name":("."*node.level+(node.module or ""))[:120],"line":node.lineno})
+    elif re.search(r"\.(?:mjs|cjs|js|jsx|ts|tsx)$", path):
+        for i,line in enumerate(content.splitlines(),1):
+            match=re.match(r"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function|class)\s+([A-Za-z_$][\w$]*)",line)
+            if match:
+                facts["declarations"].append({"name":match[1][:120],"line":i})
+            match=re.match(r"^\s*import\b.*?['\"]([^'\"]{1,120})['\"]",line)
+            if match:
+                facts["imports"].append({"name":match[1],"line":i})
+    facts["declarations"]=facts["declarations"][:40]
+    facts["imports"]=facts["imports"][:30]
+    return facts
