@@ -221,6 +221,7 @@ function relevantExcerpt(prompt, document, max=1600) {
 function automaticBudget(messages, requested = 'Auto') {
   if (requested !== 'Auto') return requested;
   const text = messages.at(-1)?.content || '';
+  if (/^(?:can|could|are)\s+(?:u|you)\b.{0,60}(?:code|coding|programming)\b[?!. ]*$/i.test(text.trim())) return 'Instant';
   if (/\b(?:comprehensive|exhaustive|deep research|line.by.line|step.by.step audit|architect(?:ure)?|full implementation)\b/i.test(text) || text.length > 6000) return 'Extra High';
   if (/\b(?:code|coding|programming|debug|implement|refactor|repository|github|python|javascript|prove|evaluate|critique|synthesi[sz]e|build|analyse|analyze|research)\b/i.test(text) || text.length > 1800) return 'High';
   if (codingRequest(messages)) return 'High';
@@ -923,9 +924,9 @@ function chat() {
       const allowPersonal=usePersonal.selectedIndex===0 && data.personalMemory.enabled;
       const personalHits=allowPersonal && tools.kind==='chat' && !tools.research ? retrievePersonalMemory(data.personalMemory,prompt,evidence) : [];
       const candidate=allowPersonal && data.personalMemory.auto && tools.kind==='chat' && !tools.research ? preferenceCandidate(prompt) : null;
-      const document = attachment.value.trim();
-      if (document.length > 200000) throw Error('Select a document excerpt up to 200,000 characters.');
-      const excerpt = document ? relevantExcerpt(prompt, document, 1600) : '';
+      const pastedReference = attachment.value.trim();
+      if (pastedReference.length > 200000) throw Error('Select a document excerpt up to 200,000 characters.');
+      const excerpt = pastedReference ? relevantExcerpt(prompt, pastedReference, 1600) : '';
       let settings = [
         p.assistant,
         artifactFormat==='xlsx'?'Produce one rectangular Markdown data table with column headers and rows. Use actual supplied data, label unknown values, and do not invent numbers.':artifactFormat==='pptx'?'Draft slides with short Markdown headings and concise bullets; each heading begins a slide.':artifactFormat?'Draft a coherent document with Markdown headings, relevant content and clearly labelled uncertainties.':'',
@@ -950,17 +951,27 @@ function chat() {
           ? 'Project context (user data):\n' + settings + '\n\nRequest:\n' + prompt
           : prompt,
       });
+      const pending=el(thread,'article');pending.className='message user pending-turn';note(pending,prompt);
       const abort = new AbortController(),
         progress = note(thread, '');
+      q.disabled=true;
+      q.value='';
+      const oldPlaceholder=q.placeholder;q.placeholder='Generating response…';
+      pending.scrollIntoView({block:'nearest'});
       progress.classList.add('live-answer');
       progress.setAttribute('aria-live', 'off');
-      const cancel = button(composer, 'Stop response', () => abort.abort());
+      const cancel = button(bar, '■', () => abort.abort());
+      cancel.className='stop-chat';cancel.setAttribute('aria-label','Stop response');cancel.title='Stop response';
+      send.hidden=true;
       let model, discoveredPairs = [], discoveredLinks = [], dataReports=[], repository;
       busy = true;
       status.textContent = 'Waiting for local model…';
       try {
         let modelBlocks, toolSources = [];
-        if (tools.kind === 'memory') {
+        if (tools.kind==='chat' && !tools.research && !fileEvidence.length && !excerpt && /^(?:can|could)\s+(?:u|you)\s+(?:actually\s+)?(?:code|program|write code|help (?:me )?(?:with|to) code)[?!. ]*$/i.test(prompt)) {
+          model='Al-ʿIlm';
+          modelBlocks=[{type:'paragraph',text:'Yes. I can help you write, explain and debug code, including Python, JavaScript, HTML and CSS.'},{type:'paragraph',text:'I can also inspect public GitHub repositories, propose source edits and downloadable patches, and run supported Python function tests. Full repository execution and publishing require the configured personal host.'},{type:'paragraph',text:'Tell me what you want to build, paste your code, or share a public GitHub repository URL.'}];
+        } else if (tools.kind === 'memory') {
           model='Memory controls';
           if(/^\s*(?:please\s+)?remember\b/i.test(prompt)){
             if(!allowPersonal)modelBlocks=[{type:'paragraph',text:'Personal memory is off for this chat. You can enable it in Settings; nothing was added to personal memory.'}];
@@ -1210,7 +1221,10 @@ function chat() {
         throw err;
       } finally {
         cancel.remove();
+        pending.remove();
         progress.remove();
+        q.disabled=false;q.placeholder=oldPlaceholder;q.value=p.draft||'';
+        send.hidden=false;
         busy = false;
         send.disabled = false;
         const current = $('send-chat');
@@ -1227,7 +1241,7 @@ function chat() {
   send.id = 'send-chat';
   send.disabled = busy;
   q.onkeydown = (e) => {
-    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       send.click();
     }
@@ -2793,7 +2807,7 @@ const runningWork = new Set();
 function work() {
   const p = project(),
     records = (p.workRuns ??= []);
-  const goal = input(panel, 'Research or revision question', 'text', p.draft || '');
+  const goal = input(panel, 'Research or revision question', 'text', '');
   goal.maxLength = 300;
   const scope = choice(panel, 'Source scope', [
     'This project only',
@@ -2885,7 +2899,7 @@ function work() {
         );
         if (p.draft === job.goal) p.draft = '';
         checkpoint(3);
-        if (project() === p && p.chat === transcript) chat();
+        if (project() === p && p.chat === transcript && active==='Chat' && !busy) chat();
       }
     } catch (err) {
       job.error = err.message;
@@ -2970,6 +2984,7 @@ const pages = {
   Settings: settings,
 };
 function show(name) {
+  if(busy && name!=='Chat'){status.textContent='Finish or stop the current response before opening a tool.';return;}
   for (const d of document.querySelectorAll('dialog[open]')) d.close();
   leaveView();
   leaveView = () => {};
@@ -2978,6 +2993,7 @@ function show(name) {
   status.textContent = '';
   const tool = name !== 'Chat';
   $('tool-surface').hidden = !tool;
+  $('conversation').hidden=tool;
   document.body.classList.toggle('using-tool', tool);
   if (name === 'Chat') chat();
   else {
@@ -2998,12 +3014,14 @@ function projects() {
   select.value = data.selected;
 }
 $('project').onchange = (e) => {
+  if(busy){e.target.value=String(data.selected);status.textContent='Finish or stop the current response first.';return;}
   data.selected = Number(e.target.value);
   $('conversation').replaceChildren();
   save();
   show(active);
 };
 $('new-project').onclick = () => {
+  if(busy){status.textContent='Finish or stop the current response first.';return;}
   const name = prompt('Project name')?.trim();
   if (name) {
     data.projects.push(fresh(name));
@@ -3024,6 +3042,7 @@ $('tool-close').onclick = () => {
   active = 'Chat';
   panel.replaceChildren();
   $('tool-surface').hidden = true;
+  $('conversation').hidden=false;
   document.body.classList.remove('using-tool');
   status.textContent = '';
   // Refresh shared conversation data after a tool returns, retaining pending text and attachments.
@@ -3032,6 +3051,8 @@ $('tool-close').onclick = () => {
 };
 button(document.querySelector('nav'), 'Attach files or images', () => {
   $('toolbox').close();
+  if(busy){status.textContent='Finish or stop the current response first.';return;}
+  if(active!=='Chat')show('Chat');
   const attach = document.querySelector('.composer details');
   attach.hidden = false;
   attach.open = true;
