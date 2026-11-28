@@ -96,7 +96,7 @@ export async function reviewAnswer({messages, mode, signal, generate, onDelta=()
 
 export async function deviceChat(messages, mode, signal, onDelta, onStage) {
   if (!runtime) throw Error('Load a device model first.');
-  const isCoding = codingRequest(messages);
+  const isCoding = typeof onStage === 'function' && codingRequest(messages);
   const generate = async (input, effort, emit) => {
     const stream = await runtime.createChatCompletion({
       messages: input,
