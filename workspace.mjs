@@ -1366,7 +1366,9 @@ function chat() {
       const priorStudySource=[...p.chat].reverse().find(m=>m.role==='user'&&(m.excerpt||m.fileEvidence?.length));
       const referenceFile=(fileEvidence.length?fileEvidence:priorStudySource?.fileEvidence||[]).find(h=>h.matched&&h.quote?.trim())||(fileEvidence.length?fileEvidence:priorStudySource?.fileEvidence||[]).find(h=>h.quote?.trim());
       const currentReference=excerpt||referenceFile?.quote||priorStudySource?.excerpt||'';
-      const firstStudyReference=pastedReference.slice(0,900)||uploads.files.find(f=>typeof f.text==='string'&&f.text.trim()&&!['png','jpg','jpeg','webp'].includes(f.kind))?.text.slice(0,900)||'';
+      const inlineSheet=prompt.match(/(?:^|\n)(?:Master sheet|Reference material|Study notes):[ \t]*\n([\s\S]+)/i)?.[1]?.trim()||'';
+      const studyFile=uploads.files.find(f=>typeof f.text==='string'&&f.text.trim()&&!['png','jpg','jpeg','webp'].includes(f.kind));
+      const firstStudyReference=(inlineSheet||pastedReference||studyFile?.text||'').slice(0,900);
       const referenceLabel=excerpt?'Pasted reference · selected passage':referenceFile?referenceFile.name+' · '+referenceFile.location+' · selected passage':priorStudySource?.excerpt?'Earlier pasted reference · selected passage':'';
       let settings = [
         p.assistant,
@@ -1422,8 +1424,10 @@ function chat() {
             const topic=action==='reference'?previousStudy.topic:action==='topic'?prompt.slice(0,240):studyAction.topic;
             const useReference=!!(excerpt||fileEvidence.length)||opts.requiresReference||!topic||/^(?:this|it|the notes|the material|my notes)$/i.test(topic);
             // For a request to begin with argument one, use the opening of the actual newly supplied document, not keyword-ranked fragments.
-            const selected=opts.firstArgument&&firstStudyReference?firstStudyReference:currentReference;
-            const label=opts.firstArgument&&firstStudyReference?(pastedReference?'Pasted master sheet · opening excerpt':uploads.files.find(f=>typeof f.text==='string'&&f.text.trim())?.name+' · opening excerpt'):referenceLabel;
+            // Do not silently substitute an unrelated older attachment for a named master sheet.
+            const explicitPrior=priorStudySource===previousUser&&/\b(?:master sheet|occupiers.? liability)\b/i.test([previousUser?.content,...(previousUser?.fileEvidence||[]).map(h=>h.name)].filter(Boolean).join(' '));
+            const selected=opts.requiresReference?(firstStudyReference||(explicitPrior?currentReference:'')):(opts.firstArgument&&firstStudyReference?firstStudyReference:currentReference);
+            const label=firstStudyReference?(inlineSheet||pastedReference?'Pasted master sheet · opening excerpt':studyFile.name+' · opening excerpt'):referenceLabel;
             const resolvedTopic=/^(?:this|it|the notes|the material|my notes)$/i.test(topic)?'':topic;
             outcome=studyStart(resolvedTopic,useReference?selected:'',useReference?label:'',opts);
           }else{
