@@ -1062,7 +1062,8 @@ function chat() {
         else if(m.model==='GitHub · connection required'&&messageIndex===p.chat.length-1){
           githubConnectPanel(a,githubTarget(goal)||'',()=>{if(!busy)resume();});
         }else if(messageIndex===p.chat.length-1){
-          button(a,'Retry this request',resume,true);
+          button(a,'Edit request',()=>{if(busy)return;q.value=goal;q.dispatchEvent(new Event('input'));q.focus();},true);
+          button(a,'Retry this request',resume);
           if(m.repository){const manual=el(a,'details');el(manual,'summary','Optional manual editor');repositoryEditPanel(manual,goal,m.repository);}
         }
       }
@@ -1281,7 +1282,9 @@ function chat() {
       const previousAssistant=p.chat.at(-1),previousUser=p.chat.at(-2);
       if(previousAssistant?.repository&&previousUser?.role==='user'&&/^(?:please\s+)?(?:fix|repair|implement|apply|correct)\s+(?:that|it|the fix|the change|the issue|those changes|the problem)[.!? ]*$/i.test(prompt.trim())){
         tools={kind:'github-edit',repo:previousAssistant.repository.repo};
-        editGoal=previousUser.content.slice(0,1000)+'\nFollow-up instruction: '+prompt;
+        const priorGoal=previousAssistant.retryGoal||previousUser.content;
+        const testMarker=priorGoal.search(/\nTest cases \(JSON\):/i);
+        editGoal=testMarker<0?priorGoal+'\nFollow-up instruction: '+prompt:priorGoal.slice(0,testMarker)+'\nFollow-up instruction: '+prompt+priorGoal.slice(testMarker);
       }
       if(tools.kind!=='github-edit'&&!githubTarget(prompt)&&repositoryIntent(prompt)&&!(/\b(?:do not|don't|never|without)\s+(?:search|browse|use the web|research online|look up|access github|access the repository)\b/i.test(prompt))&&/\b(?:inspect|analyse|analyze|audit|review|check|debug|fix|update|investigate|read)\b/i.test(prompt)){
         const named=/\b(?:al[\s-]?[ʿ']?ilm|ilm)\b/i.test(prompt)&&/\b(?:my|your|this|al[\s-]?[ʿ']?ilm)\b/i.test(prompt);
@@ -1381,9 +1384,12 @@ function chat() {
               repository=await window.alIlmCloud.readRepository({action:'inspect',repo:connection.repo});
               record('Inspected '+repository.files.length+' listed files at '+repository.commit.slice(0,12));
               if(abort.signal.aborted)throw new DOMException('Stopped','AbortError');
-              const operation=markdownAppendRequest(repository.files,editGoal);
-              const repair=pythonRepairRequest(repository.files,editGoal);
-              if(repair){
+              let operation,repair,parseError;
+              try{operation=markdownAppendRequest(repository.files,editGoal);repair=pythonRepairRequest(repository.files,editGoal);}catch(err){parseError=err;}
+              if(parseError){
+                model='GitHub · edit attempt';retryGoal=editGoal;
+                modelBlocks=[{type:'paragraph',text:'I received your request and accessed '+repository.repo+', but the supplied test list could not be parsed. '+parseError.message+' No files were changed.'}];
+              }else if(repair){
                 try{
                   status.textContent='Reading actual '+repair.path+'…';
                   const original=await window.alIlmCloud.readRepository({action:'file',repo:repository.repo,commit:repository.commit,path:repair.path});
@@ -1803,9 +1809,13 @@ function chat() {
           else chat();
         }
       } catch (err) {
-        if (err.name === 'AbortError')
-          throw Error('Response stopped. Your message is still in the composer.');
-        throw err;
+        if (err.name === 'AbortError') {
+          status.textContent='Response stopped. Your draft is retained.';
+        }else{
+          const message=String(err.message||'The request could not finish.').slice(0,800);
+          const errorCard=el(thread,'article');errorCard.className='message assistant request-error';errorCard.setAttribute('role','alert');
+          el(errorCard,'strong','Request could not finish');note(errorCard,message);note(errorCard,'Your draft is retained. You can edit it and send again.');bottom();
+        }
       } finally {
         cancel.remove();
         pending.remove();
