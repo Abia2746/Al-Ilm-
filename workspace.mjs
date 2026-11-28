@@ -1,3 +1,4 @@
+import {buildApp} from './builder.mjs';
 import {searchWikipedia} from './research.mjs';
 import {readingSession,inertDocument} from './computer.mjs';
 import {fresh,storageKey as key,loadWorkspace,calendarEvent} from './workspace-data.mjs';
@@ -50,10 +51,10 @@ function chat(){
       const blocks=await generateLocal({mode:mode.value,messages,engine:{generate:async args=>{
         const out=await api('chat',JSON.stringify({mode:args.mode,messages:args.messages}),'application/json');model=out.model;return out.response;
       }}});
-      p.chat.push({role:'user',content:prompt},{role:'assistant',model,blocks});save();if(p===project()&&active==='Chat')show(active);
+      p.chat.push({role:'user',content:prompt},{role:'assistant',model,blocks});save();busy=false;if(p===project()&&active==='Chat')show(active);
     }finally{busy=false;send.disabled=false;if(status.textContent==='Waiting for local model…')status.textContent=''}
   },true); send.disabled=busy;
-  el(panel,'small','Uses installed Ollama models on the personal server. Messages stay on that host.');
+  el(panel,'small','Uses an installed Ollama or GGUF model on the personal server. Messages stay on that host.');
 }
 function notebook(){
   const p=project(),n=input(panel,'New note');button(panel,'Save note',()=>{p.notes.push(needed(n));save();show(active)},true);
@@ -176,6 +177,15 @@ function artifacts(){
     el(doc.body,'h1',p.name+' · Active recall');for(const c of p.cards){const d=el(doc.body,'details');el(d,'summary',c.q);note(d,c.a)}
     download('recall-app.html','<!doctype html>'+doc.documentElement.outerHTML,'text/html');
   });
+  const idea=input(panel,'Describe a checklist, study or reference app');
+  const result=el(panel,'div');
+  button(panel,'Build with local model',async()=>{
+    const out=await api('build',JSON.stringify({prompt:needed(idea)}),'application/json');
+    const html=buildApp(document,out.app);result.replaceChildren();const frame=el(result,'iframe');
+    frame.sandbox='';frame.title='Generated app preview';frame.style.cssText='width:100%;height:50vh';frame.srcdoc=html;
+    button(result,'Download generated app',()=>download('al-ilm-app.html',html,'text/html'));
+  });
+
 }
 let leaveView=()=>{};
 function voice(){
@@ -227,6 +237,21 @@ function images(){
     const a=el(panel,'a','Download generated image');a.href=img.src;a.download='al-ilm-image.png';
   });
 }
+function coding(){
+  const file=input(panel,'Tracked file path','text'),task=input(panel,'Requested change');
+  const display=el(panel,'div');
+  button(panel,'Prepare patch',async()=>{
+    display.replaceChildren();const target=needed(file);
+    const out=await api('code/propose',JSON.stringify({file:target,task:needed(task)}),'application/json');
+    el(display,'h2','Review patch');el(display,'pre',out.patch);
+    button(display,'Download patch',()=>download('proposed.patch',out.patch,'text/plain'));
+    button(display,'Publish reviewed draft PR',async()=>{
+      if(!confirm('Send this patch to Abia2746/Al-Ilm- on GitHub and open a draft pull request?'))return;
+      const result=await api('code/publish',JSON.stringify({file:target,patch:out.patch,approve:true}),'application/json');
+      const link=el(display,'a','Open draft pull request');link.href=result.url;link.rel='noreferrer';link.target='_blank';
+    });
+  },true);
+}
 function readingPane(){
   const text=input(panel,'Offline document text');el(panel,'small','Use # for headings or question || answer for recall items.');
   const actions=['Read headings','Expand answers','Next screen'],checks=actions.map(action=>{
@@ -249,7 +274,7 @@ function settings(){
     localStorage.removeItem(key);localStorage.removeItem('alilm-v1');data={selected:0,projects:[fresh('Personal')]};save();projects();show('Chat')
   }});
 }
-const pages={'Chat':chat,'Past papers':papers,'Source research':research,'Active recall':study,'Notebook':notebook,'Tasks':tasks,'Data analysis':dataLab,'Reading pane':readingPane,'Voice':voice,'Images':images,'Artifacts':artifacts,'Settings':settings};
+const pages={'Chat':chat,'Past papers':papers,'Source research':research,'Active recall':study,'Notebook':notebook,'Tasks':tasks,'Data analysis':dataLab,'Coding':coding,'Reading pane':readingPane,'Voice':voice,'Images':images,'Artifacts':artifacts,'Settings':settings};
 function show(name){leaveView();leaveView=()=>{};active=name;panel.replaceChildren();status.textContent='';$('title').textContent=name;
   document.querySelectorAll('nav button').forEach(n=>n.setAttribute('aria-current',n.textContent===name?'page':'false'));pages[name]();remind()}
 function projects(){const select=$('project');select.replaceChildren();data.projects.forEach((p,i)=>{el(select,'option',p.name).value=i});select.value=data.selected}

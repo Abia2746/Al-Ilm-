@@ -83,3 +83,8 @@ test('reads spaced AQA box identifiers and identifiers on their own line',()=>{
  '01.2 Credit foreseeability.\n2 Credit duty.');
  assert.deepEqual(result.map(r=>[r.id,r.marks,r.scheme]),[['01.2',4,'Credit foreseeability.'],['02',6,'Credit duty.']]);
 });
+import {validateApp} from './builder.mjs';
+test('app spec accepts known components and rejects unrecognised executable shapes',()=>{
+ const s={title:'Revision',sections:[{kind:'recall',title:'Memory',items:[{label:'Q',detail:'A'}]}]};
+ assert.deepEqual(validateApp(s),s);s.sections[0].kind='script';assert.throws(()=>validateApp(s));
+});

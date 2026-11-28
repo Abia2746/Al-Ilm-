@@ -13,7 +13,10 @@ class WorkspaceBrowser(unittest.TestCase):
         cls.http = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
         threading.Thread(target=cls.http.serve_forever, daemon=True).start()
         cls.pw = sync_playwright().start()
-        cls.browser = cls.pw.chromium.launch(executable_path=os.getenv('ALILM_CHROMIUM'), args=['--no-sandbox'])
+        if os.getenv('ALILM_BROWSER')=='webkit':
+            cls.browser=cls.pw.webkit.launch()
+        else:
+            cls.browser=cls.pw.chromium.launch(executable_path=os.getenv('ALILM_CHROMIUM'),args=['--no-sandbox'])
 
     @classmethod
     def tearDownClass(cls):
@@ -94,3 +97,47 @@ class WorkspaceBrowser(unittest.TestCase):
         for width in [390,768,1024]:
             self.page.set_viewport_size({'width':width,'height':900})
             self.assertLessEqual(self.page.evaluate('document.documentElement.scrollWidth'),width)
+
+    def test_response_and_project_context(self):
+        import json
+        self.click('Notebook');self.fill('New note','Private memory');self.click('Save note')
+        self.click('Settings');self.fill('Assistant instructions for this project','Use short paragraphs');self.click('Save instructions')
+        self.click('Chat')
+        payloads=[]
+        def model(route):
+            payloads.append(route.request.post_data_json)
+            blocks=[{'type':'paragraph','text':'**Fixture** answer'},{'type':'recall','question':'Recall prompt','answer':'Revealed text'}]
+            route.fulfill(content_type='application/json',body=json.dumps({'model':'fixture','response':json.dumps({'blocks':blocks})}))
+        self.page.route('**/api/chat',model)
+        self.fill('Message','Hello');self.click('Send to local model')
+        self.page.get_by_text('Recall prompt',exact=True).click();self.page.get_by_text('Revealed text').wait_for()
+        self.assertNotIn('Private memory',payloads[0]['messages'][-1]['content'])
+        self.assertIn('Use short paragraphs',payloads[0]['messages'][-1]['content'])
+        self.page.get_by_label('Project notes').select_option(label='Include notes with this message')
+        self.fill('Message','Follow up');self.click('Send to local model')
+        self.page.get_by_text('Follow up',exact=True).wait_for()
+        self.assertIn('Private memory',payloads[-1]['messages'][-1]['content'])
+
+    def test_reading_session(self):
+        self.click('Reading pane');self.fill('Offline document text','# Revision\nQuestion || Visible answer')
+        self.page.get_by_label('Allow expand answers').check();self.click('Open scoped reading session')
+        self.page.frame_locator('iframe').get_by_text('Question',exact=True).wait_for()
+        self.click('Expand answers')
+        self.page.frame_locator('iframe').get_by_text('Visible answer').wait_for()
+        self.assertEqual(self.page.get_by_role('button',name='Next screen').count(),0)
+        self.click('Revoke session');self.assertEqual(self.page.locator('iframe').count(),0)
+
+    def test_scheduled_calendar(self):
+        self.click('Tasks');self.fill('Task','Exam prep');self.fill('Due','2020-01-01T12:30')
+        self.click('Schedule');self.page.get_by_role('status').get_by_text('Due now · Exam prep').wait_for()
+        with self.page.expect_download() as item:self.click('Export calendar event')
+        self.assertIn('BEGIN:VALARM',item.value.path().read_text())
+        self.click('Complete');self.page.get_by_text('Completed ·',exact=False).wait_for()
+
+    def test_markdown_and_clear(self):
+        self.click('Artifacts');self.fill('Document title','Revision');self.fill('Document text','My notes')
+        with self.page.expect_download() as item:self.click('Download Markdown')
+        self.assertEqual(item.value.path().read_text(),'# Revision\n\nMy notes\n')
+        self.click('Notebook');self.fill('New note','Temporary');self.click('Save note')
+        self.click('Settings');self.page.once('dialog',lambda d:d.accept());self.click('Delete local data')
+        self.page.reload();self.click('Notebook');self.assertEqual(self.page.locator('article').count(),0)

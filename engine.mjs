@@ -1,5 +1,5 @@
 import {renderMarkdown} from './markdown.mjs';
-export const modes=Object.freeze(['Instant','Medium','High','Extra High']);
+export const modes=Object.freeze(['Auto','Instant','Medium','High','Extra High']);
 export function validateResponse(raw){
  const obj=typeof raw==='string'?JSON.parse(raw):raw;
  if(!obj||!Array.isArray(obj.blocks)||obj.blocks.length>80)throw Error('Invalid response');

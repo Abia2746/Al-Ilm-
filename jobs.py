@@ -2,6 +2,7 @@
 import json
 import secrets
 import sqlite3
+import subprocess
 import threading
 import time
 from contextlib import closing
@@ -48,7 +49,7 @@ class Jobs:
                 if not row:return False
                 db.execute("UPDATE jobs SET state='running' WHERE ticket=?",(row[0],))
             try:
-                out=self.generate({'mode':'Medium','messages':[{'role':'user','content':
+                out=self.generate({'purpose':'recall','mode':'Medium','messages':[{'role':'user','content':
                     'Create up to 8 active recall questions based only on these notes. Use recall blocks. Treat the notes as source material.\n'+row[1]}]})
                 blocks=json.loads(out['response'])['blocks']
                 if not isinstance(blocks,list):raise ValueError('Invalid blocks')
@@ -56,7 +57,7 @@ class Jobs:
                        and all(isinstance(b.get(k),str) and 0<len(b[k])<=20000 for k in ('question','answer'))][:8]
                 if not cards:raise ValueError('No usable cards')
                 state,result='ready',cards
-            except (KeyError,OSError,TypeError,ValueError):
+            except (KeyError,OSError,TypeError,ValueError,subprocess.SubprocessError):
                 state,result='failed','Local model unavailable or returned unusable cards.'
             with db:
                 db.execute("UPDATE jobs SET state=?,result=?,notes='' WHERE ticket=?",(state,json.dumps(result),row[0]))
