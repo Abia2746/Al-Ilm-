@@ -237,3 +237,29 @@ export function aqaPaperPairs(links) {
   }
   return [...groups.values()].filter(x=>x.paper&&x.scheme).sort((a,b)=>b.year.localeCompare(a.year)||a.code.localeCompare(b.code));
 }
+
+/** Rank ordinary site links by the user's request; not limited to academic websites. */
+export function rankedWebsiteLinks(prompt, links, roots=[], sameOriginOnly=false) {
+  const terms = new Set(String(prompt).replace(/https?:\/\/\S+/gi,' ').toLowerCase().match(/[\p{L}\p{N}]+/gu)||[]);
+  for (const t of ['a','the','this','that','and','of','to','in','on','read','check','analyse','analyze','website','site','page','pages','please','all','follow','links','find','research','explore','browse','relevant','summarise','summarize','its','for','me','from']) terms.delete(t);
+  const origins = new Set(roots.filter(validSearchLink).map(x=>new URL(x).origin));
+  const seen = new Set(roots.map(x=>x.split('#')[0]));
+  const ranked=[];
+  for(const link of links||[]){
+    if(!link||!validSearchLink(link.url))continue;
+    const u=new URL(link.url);
+    u.hash='';
+    if(seen.has(u.href))continue;
+    if(sameOriginOnly && (!origins.has(u.origin)||u.search||/\/(?:login|logout|sign-?in|sign-?out|register|checkout|cart|account|delete|unsubscribe|download-all)(?:\/|$)/i.test(u.pathname)))continue;
+    if(/\.(?:zip|exe|dmg|msi|apk|mp4|mp3|woff2?|png|jpg|jpeg|svg|gif|webp)$/i.test(u.pathname))continue;
+    seen.add(u.href);
+    const title=String(link.title||'').slice(0,300);
+    const words=new Set((title+' '+u.pathname.replace(/[-_/]/g,' ')).toLowerCase().match(/[\p{L}\p{N}]+/gu)||[]);
+    const score=[...terms].reduce((n,t)=>n+(words.has(t)?2:0),0);
+    ranked.push({url:u.href,title:title||u.href.slice(0,300),score});
+  }
+  return ranked.sort((a,b)=>b.score-a.score);
+}
+export function wantsWebsiteNavigation(prompt) {
+  return /\b(?:explore|navigate|browse|crawl|follow (?:the |relevant )?links|(?:all|multiple|other|related) (?:web)?pages|whole (?:site|website)|deep research|find (?:all |the )?(?:documents|files|pdfs|papers|resources))\b/i.test(prompt);
+}
