@@ -1,15 +1,16 @@
 // File objects are passed directly to WebAssembly. No model or prompt upload.
 let runtime,
-  modelName = '';
+  modelName = '', activeContext=2048, activeQuality=false;
 export function deviceModel() {
   return modelName;
 }
 export async function unloadDevice() {
   if (runtime) await runtime.exit();
   runtime = null;
-  modelName = '';
+  modelName = '';activeContext=2048;activeQuality=false;
 }
-export async function loadDevice(file) {
+export async function loadDevice(file,{context=2048,quality=false}={}) {
+  if(![2048,4096].includes(context))throw Error('Unsupported device context size.');
   if (!file || !file.name.toLowerCase().endsWith('.gguf')) throw Error('Choose a local GGUF file.');
   if ((await file.slice(0, 4).text()) !== 'GGUF') throw Error('The file has no GGUF header.');
   let module;
@@ -39,9 +40,9 @@ export async function loadDevice(file) {
   try {
     engine.setCompat({ wasm: new URL('./device-runtime/compat.wasm', import.meta.url).href });
     // A 2K context leaves room for useful code. Device support and RAM still limit it.
-    await engine.loadModel([file], { n_ctx: 2048, n_threads: 1, n_gpu_layers: 0 });
+    await engine.loadModel([file], { n_ctx: context, n_threads: 1, n_gpu_layers: 0 });
     runtime = engine;
-    modelName = file.name;
+    modelName = file.name;activeContext=context;activeQuality=quality;
   } catch (err) {
     await engine.exit().catch(() => {});
     throw Error('Device model could not load: ' + err.message);
@@ -56,7 +57,8 @@ export function codingRequest(messages) {
   }
   return false;
 }
-export function generationBudget(effort,coding=false) {
+export function generationBudget(effort,coding=false,quality=false) {
+  if(quality){const normal={Auto:512,Instant:256,Medium:512,High:768,'Extra High':1024};const code={Auto:768,Instant:384,Medium:768,High:1024,'Extra High':1280};return (coding?code:normal)[effort]||512;}
   const standard={Auto:128,Instant:96,Medium:160,High:256,'Extra High':384};
   const code={Auto:512,Instant:256,Medium:384,High:640,'Extra High':768};
   return (coding?code:standard)[effort]||128;
@@ -136,8 +138,8 @@ export async function deviceChat(messages, mode, signal, onDelta, onStage) {
   const isCoding = typeof onStage === 'function' && codingRequest(messages);
   let contextReduced = false;
   const generate = async (input, effort, emit) => {
-    const budget = generationBudget(effort, isCoding);
-    const fitted = fitDeviceContext(input, budget);
+    const budget = generationBudget(effort, isCoding, activeQuality);
+    const fitted = fitDeviceContext(input, budget,activeContext);
     const reviewTurn = input.at(-1)?.content.startsWith('Review your previous answer against');
     if (reviewTurn && (fitted.omitted || fitted.clipped)) {
       const recent = fitted.messages.filter(m=>m.role!=='system');
@@ -158,6 +160,7 @@ export async function deviceChat(messages, mode, signal, onDelta, onStage) {
     }
     if (signal?.aborted) throw new DOMException('Stopped', 'AbortError');
     if (!answer.trim()) throw Error('Device model returned no answer.');
+    if(repetitiveGeneration(answer))throw Error('The model produced a repetitive, unreliable answer. Try a shorter request or a stronger model.');
     return answer;
   };
   const input = isCoding ? [
@@ -169,4 +172,17 @@ export async function deviceChat(messages, mode, signal, onDelta, onStage) {
     model: modelName + ' · on device' + (review === 'not requested' ? '' : ' · ' + review) + (contextReduced ? ' · context shortened' : ''),
     response: JSON.stringify({ blocks: [{ type: 'paragraph', text: answer }] }),
   };
+}
+
+export function repetitiveGeneration(text){
+  const normalized=String(text).replace(/\s+/g,' ').trim();
+  if(normalized.length<160)return false;
+  for(let width=12;width<=120;width++){
+    const tail=normalized.slice(-width*4);
+    if(tail.length===width*4 && tail===tail.slice(0,width).repeat(4))return true;
+  }
+  const lines=String(text).split(/\r?\n/).map(v=>v.trim()).filter(v=>v.length>=18);
+  let run=1;
+  for(let i=1;i<lines.length;i++){run=lines[i]===lines[i-1]?run+1:1;if(run>=4)return true;}
+  return false;
 }
