@@ -184,6 +184,16 @@ export function briefText(brief, findings = []) {
   return lines.join('\n');
 }
 
+// Explicit editing requests must never fall through to prose proofreading.
+export function codeEditIntent(prompt){
+  const text=String(prompt).trim();
+  if(/\b(?:do not|don't|never|without)\s+(?:edit|change|modify|update|fix|commit|push|access)\b/i.test(text))return false;
+  if(/^\s*(?:what|why|how|when|where|which|is it possible|can i)\b/i.test(text))return false;
+  if(/^\s*(?:please\s+)?(?:can|could|would)\s+you\s+(?:explain|tell|teach|show me how)\b/i.test(text))return false;
+  return /\b(?:edit|modify|change|fix|update|refactor|patch|implement|commit|push|repair|improve)\b[\s\S]{0,160}\b(?:code|source|repository|repo|codebase|github|script|function|website|app|files?)\b/i.test(text) ||
+    /^\s*(?:please\s+)?(?:can you\s+|could you\s+)?(?:edit|modify|change|fix|update|refactor|patch)\s+(?:my\s+|the\s+|this\s+)?[\w./-]+\.(?:py|js|mjs|ts|tsx|jsx|html|css|json|md)\b/i.test(text);
+}
+
 // Deterministic routing; model output never authorizes a tool call.
 export function selectChatTools(prompt, hasAttachment=false) {
   const text=String(prompt).trim();
@@ -195,6 +205,7 @@ export function selectChatTools(prompt, hasAttachment=false) {
   const artifact=/^(?:please\s+)?(?:create|make|draft|write|generate|prepare)\s+(?:me\s+)?(?:an?\s+|the\s+)?(?:editable (?:document|page)|report|document|memo|essay|letter|study guide|presentation|powerpoint|word document|spreadsheet|excel workbook)\b/i.test(text);
   const unsupported=/^(?:please\s+)?(?:run|execute|test)\s+(?:this |the |my )?(?:code|script|program|tests)|^(?:please\s+)?(?:edit|modify|push|commit|fix|update)\s+(?:my |the |this )?(?:github|repository|repo)\b/i.test(text);
   const repo=githubTarget(text);
+  if(codeEditIntent(text)&&!noWeb)return {kind:'github-edit',repo:repo||''};
   if(repo&&!noWeb)return {kind:'github',repo};
   if(unsupported)return {kind:'unsupported'};
   const format=requestedArtifactFormat(text);
