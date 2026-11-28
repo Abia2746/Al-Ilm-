@@ -1,0 +1,156 @@
+import {generateLocal,modes,renderBlocks} from './engine.mjs';
+import {indexPaper,evidence,review} from './academic.mjs';
+
+const $=id=>document.getElementById(id), panel=$('panel'), status=$('status');
+const fresh=name=>({name,assistant:'',notes:[],cards:[],papers:[],sources:[],tasks:[],chat:[]});
+const key='alilm-workspace-v2';
+let data, active='Chat', serial=0, busy=false;
+try{
+  data=JSON.parse(localStorage.getItem(key)||'null');
+  if(!data){
+    const legacy=JSON.parse(localStorage.getItem('alilm-v1')||'{}');
+    const p=fresh('Personal');p.notes=legacy.notes||[];p.cards=legacy.cards||[];
+    data={selected:0,projects:[p]};
+  }
+}catch{status.textContent='Stored workspace could not be read. Reload after restoring storage access.';throw Error('Storage unavailable')}
+const project=()=>data.projects[data.selected];
+function save(){try{localStorage.setItem(key,JSON.stringify(data))}catch{status.textContent='Device storage is full or unavailable. Export the workspace before closing.'}}
+function el(parent,tag,text){const n=document.createElement(tag);if(text!=null)n.textContent=text;parent.append(n);return n}
+function button(parent,label,action,primary=false){
+  const n=el(parent,'button',label);if(primary)n.className='primary';
+  n.onclick=async()=>{n.disabled=true;try{await action()}catch(err){status.textContent=err.message}finally{n.disabled=false}};return n;
+}
+function input(parent,label,kind='textarea',value=''){
+  const l=el(parent,'label',label),n=el(parent,kind==='textarea'?'textarea':'input');n.id='field-'+(++serial);l.htmlFor=n.id;
+  if(kind!=='textarea')n.type=kind;n.value=value;return n;
+}
+function choice(parent,label,options){const l=el(parent,'label',label),s=el(parent,'select');s.id='field-'+(++serial);l.htmlFor=s.id;for(const o of options)el(s,'option',o);return s}
+function needed(n){const value=n.value.trim();if(!value){n.focus();throw Error('Enter '+n.labels[0].textContent.toLowerCase()+'.')}return value}
+function box(parent=panel){return el(parent,'article')}
+function note(parent,text){const n=el(parent,'p',text);n.className='verbatim';return n}
+function download(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),3000)}
+async function api(path,body,type){
+  let res;try{res=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':type,'X-Al-Ilm':'workspace'},body})}catch{throw Error('Local host unavailable. Start the personal server for this feature.')}
+  if(!res.headers.get('content-type')?.includes('application/json'))throw Error('This feature needs the personal Python server.');
+  const out=await res.json();if(!res.ok)throw Error(out.error||'Local request failed');return out;
+}
+function readAloud(text){
+  const synth=window.speechSynthesis,voice=synth?.getVoices().find(v=>v.localService && /^en/i.test(v.lang));
+  if(!voice)throw Error('No English device voice is available.');synth.cancel();
+  const u=new SpeechSynthesisUtterance(text);u.voice=voice;synth.speak(u);
+}
+function blockText(blocks){return blocks.map(b=>b.text||[b.question,b.answer].filter(Boolean).join('\n')||[b.headers,...b.rows].map(r=>r.join(' | ')).join('\n')).join('\n\n')}
+function chat(){
+  const p=project();
+  for(const m of p.chat){const a=box();el(a,'strong',m.role==='user'?'You':m.model);if(m.blocks){renderBlocks(a,m.blocks);button(a,'Read aloud',()=>readAloud(blockText(m.blocks)))}else note(a,m.content)}
+  const q=input(panel,'Message'),mode=choice(panel,'Reasoning budget',modes);
+  const memory=choice(panel,'Project notes',['Exclude notes','Include notes with this message']);
+  const send=button(panel,'Send to local model',async()=>{
+    if(busy)return;const prompt=needed(q),settings=[p.assistant,memory.selectedIndex?p.notes.join('\n'):''].filter(Boolean).join('\n');
+    const messages=p.chat.slice(-16).map(m=>({role:m.role,content:m.content||blockText(m.blocks)}));
+    messages.push({role:'user',content:settings?'Project context (user data):\n'+settings+'\n\nRequest:\n'+prompt:prompt});
+    let model;busy=true;status.textContent='Waiting for local model…';
+    try{
+      const blocks=await generateLocal({mode:mode.value,messages,engine:{generate:async args=>{
+        const out=await api('chat',JSON.stringify({mode:args.mode,messages:args.messages}),'application/json');model=out.model;return out.response;
+      }}});
+      p.chat.push({role:'user',content:prompt},{role:'assistant',model,blocks});save();if(p===project()&&active==='Chat')show(active);
+    }finally{busy=false;send.disabled=false;if(status.textContent==='Waiting for local model…')status.textContent=''}
+  },true); send.disabled=busy;
+  el(panel,'small','Uses installed Ollama models on the personal server. Messages stay on that host.');
+}
+function notebook(){
+  const p=project(),n=input(panel,'New note');button(panel,'Save note',()=>{p.notes.push(needed(n));save();show(active)},true);
+  p.notes.forEach((text,i)=>{const a=box(),f=input(a,'Note '+(i+1),'textarea',text);button(a,'Save edit',()=>{p.notes[i]=needed(f);save()});
+    button(a,'Delete note',()=>{p.notes.splice(i,1);save();show(active)})});
+}
+function study(){
+  const p=project(),q=input(panel,'Question'),a=input(panel,'Reference answer');
+  button(panel,'Create card',()=>{p.cards.push({q:needed(q),a:needed(a),known:0,missed:0});save();show(active)},true);
+  const due=p.cards.filter(c=>!c.due||c.due<=Date.now());el(panel,'p',due.length+' due · '+p.cards.length+' cards');
+  for(const c of due){const b=box();el(b,'h2',c.q);input(b,'Explain in your own words');const d=el(b,'details');el(d,'summary','Compare with reference');note(d,c.a);
+    for(const [label,ok] of [['Recalled',true],['Review again',false]])button(d,label,()=>{Object.assign(c,review(c,ok));save();show(active)})}
+  if(p.cards.length){const d=el(panel,'details');el(d,'summary','Manage cards');p.cards.forEach(c=>{const b=box(d);note(b,c.q);button(b,'Delete card',()=>{p.cards.splice(p.cards.indexOf(c),1);save();show(active)})})}
+}
+function importer(parent,target){
+  const f=input(parent,'Import TXT or text-layer PDF','file');f.accept='.txt,.pdf';
+  f.onchange=async()=>{try{const file=f.files[0];if(!file)return;if(file.size>8000000)throw Error('Choose a file under 8 MB.');
+    target.value=/\.pdf$/i.test(file.name)?(await api('pdf',file,'application/pdf')).text:await file.text();
+  }catch(err){status.textContent=err.message}};
+}
+function papers(){
+  const p=project(),title=input(panel,'Paper code and session','text'),year=input(panel,'Year','number'),q=input(panel,'Question paper text');importer(panel,q);
+  const s=input(panel,'Corresponding mark scheme text');importer(panel,s);
+  button(panel,'Index paper',()=>{
+    const name=needed(title),y=needed(year);if(!/^\d{4}$/.test(y))throw Error('Enter a four-digit year.');
+    p.papers.push({title:name,year:y,rows:indexPaper(needed(q),s.value)});save();show(active);
+  },true);
+  const filter=input(panel,'Filter by topic, year, marks or paper code','search'),results=el(panel,'div');
+  function list(){results.replaceChildren();for(const paper of p.papers)for(const row of paper.rows){
+    if(![paper.title,paper.year,row.topic,row.marks+' marks'].join(' ').toLowerCase().includes(filter.value.toLowerCase()))continue;
+    const a=box(results);el(a,'small',[paper.title,paper.year,'Q'+row.id,row.marks==null?'Marks unknown':row.marks+' marks'].join(' · '));el(a,'h2',row.topic);
+    note(a,row.text);const d=el(a,'details');el(d,'summary','Practise and compare');const draft=input(d,'Your answer','textarea',row.draft||'');
+    button(d,'Save answer',()=>{row.draft=draft.value;save()});const criteria=el(d,'details');el(criteria,'summary','View matched criteria');note(criteria,row.scheme||'No unique matching entry.');
+    button(a,'Correct topic',()=>{const v=prompt('Topic',row.topic)?.trim();if(v){row.topic=v;save();list()}});
+  }}filter.oninput=list;list();
+}
+function research(){
+  const p=project(),t=input(panel,'Source title or URL','text'),s=input(panel,'Source text');importer(panel,s);
+  button(panel,'Save source',()=>{p.sources.push({title:needed(t),text:needed(s)});save();show(active)},true);
+  const q=input(panel,'Search source passages','search'),out=el(panel,'div');
+  button(panel,'Find evidence',()=>{out.replaceChildren();const hits=evidence(needed(q),p.sources);if(!hits.length)note(out,'No matching passage.');
+    for(const h of hits){const b=box(out);note(b,h.quote);el(b,'small',h.title+' · line '+h.line)}});
+  for(const src of p.sources){const d=el(panel,'details');el(d,'summary',src.title);note(d,src.text);button(d,'Remove source',()=>{p.sources.splice(p.sources.indexOf(src),1);save();show(active)})}
+}
+function tasks(){
+  const p=project(),label=input(panel,'Task','text'),when=input(panel,'Due','datetime-local');
+  button(panel,'Schedule',()=>{const name=needed(label),time=new Date(needed(when)).getTime();if(!Number.isFinite(time))throw Error('Enter a valid date.');
+    p.tasks.push({name,time,done:false,id:crypto.randomUUID()});save();show(active)},true);
+  el(panel,'small','Due reminders appear while the workspace is open. Export to your calendar for device reminders.');
+  for(const t of [...p.tasks].sort((a,b)=>a.time-b.time)){const b=box();el(b,'strong',t.name);note(b,(t.done?'Completed · ':'')+new Date(t.time).toLocaleString());
+    button(b,t.done?'Reopen':'Complete',()=>{t.done=!t.done;delete t.alerted;save();show(active)});
+    button(b,'Export calendar event',()=>{const stamp=d=>new Date(d).toISOString().replace(/[-:]/g,'').replace(/\.\d{3}/,'');
+      const escape=s=>s.replace(/\\/g,'\\\\').replace(/\r?\n/g,'\\n').replace(/[,;]/g,c=>'\\'+c);
+      download('al-ilm-task.ics',['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Al-Ilm//Workspace//EN','BEGIN:VEVENT','UID:'+t.id+'@al-ilm.local','DTSTAMP:'+stamp(Date.now()),'DTSTART:'+stamp(t.time),'SUMMARY:'+escape(t.name),'BEGIN:VALARM','TRIGGER:PT0M','ACTION:DISPLAY','DESCRIPTION:Task due','END:VALARM','END:VEVENT','END:VCALENDAR'].join('\r\n')+'\r\n','text/calendar')});
+  }
+}
+function remind(){const due=project().tasks.filter(t=>!t.done&&!t.alerted&&t.time<=Date.now());if(due.length){status.textContent='Due now · '+due.map(t=>t.name).join(', ');due.forEach(t=>t.alerted=true);save()}}
+function dataLab(){
+  const csv=input(panel,'CSV with a header row'),output=el(panel,'div');
+  button(panel,'Analyse columns',async()=>{
+    const value=needed(csv),worker=new Worker(new URL('./analysis-worker.mjs',import.meta.url),{type:'module'});
+    try{const result=await new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error('Analysis timed out')),5000);
+      worker.onmessage=e=>{clearTimeout(timeout);resolve(e.data)};worker.onerror=()=>{clearTimeout(timeout);reject(Error('Worker unavailable'))};worker.postMessage(value)});
+      output.replaceChildren();if(result.error)throw Error(result.error);
+      renderBlocks(output,[{type:'table',headers:['Column','Count','Min','Max','Mean'],rows:result.rows}]);
+    }finally{worker.terminate()}
+  },true);
+}
+function artifacts(){
+  const title=input(panel,'Document title','text'),body=input(panel,'Document text');
+  button(panel,'Download Markdown',()=>download('document.md','# '+needed(title)+'\n\n'+needed(body)+'\n','text/markdown'),true);
+  const p=project();button(panel,'Build recall app',()=>{
+    if(!p.cards.length)throw Error('Create a recall card in this project first.');
+    const doc=document.implementation.createHTMLDocument(p.name+' · Recall');
+    const meta=doc.createElement('meta');meta.name='viewport';meta.content='width=device-width,initial-scale=1';doc.head.append(meta);
+    el(doc.head,'style','body{max-width:44rem;margin:2rem auto;padding:1rem;font:18px/1.6 system-ui;background:#faf9f5;color:#173d33}details{background:white;border:1px solid #ccd8d2;border-radius:12px;padding:1rem;margin:1rem 0}summary{cursor:pointer}');
+    el(doc.body,'h1',p.name+' · Active recall');for(const c of p.cards){const d=el(doc.body,'details');el(d,'summary',c.q);note(d,c.a)}
+    download('recall-app.html','<!doctype html>'+doc.documentElement.outerHTML,'text/html');
+  });
+}
+function settings(){
+  const p=project(),f=input(panel,'Assistant instructions for this project','textarea',p.assistant);
+  button(panel,'Save instructions',()=>{p.assistant=f.value;save()},true);
+  button(panel,'Export workspace',()=>download('al-ilm-data.json',JSON.stringify(data,null,2),'application/json'));
+  button(panel,'Delete local data',()=>{if(confirm('Permanently delete every Al-ʿIlm project on this device?')){
+    localStorage.removeItem(key);localStorage.removeItem('alilm-v1');data={selected:0,projects:[fresh('Personal')]};save();projects();show('Chat')
+  }});
+}
+const pages={'Chat':chat,'Past papers':papers,'Source research':research,'Active recall':study,'Notebook':notebook,'Tasks':tasks,'Data analysis':dataLab,'Artifacts':artifacts,'Settings':settings};
+function show(name){active=name;panel.replaceChildren();status.textContent='';$('title').textContent=name;
+  document.querySelectorAll('nav button').forEach(n=>n.setAttribute('aria-current',n.textContent===name?'page':'false'));pages[name]();remind()}
+function projects(){const select=$('project');select.replaceChildren();data.projects.forEach((p,i)=>{el(select,'option',p.name).value=i});select.value=data.selected}
+$('project').onchange=e=>{data.selected=Number(e.target.value);save();show(active)};
+$('new-project').onclick=()=>{const name=prompt('Project name')?.trim();if(name){data.projects.push(fresh(name));data.selected=data.projects.length-1;save();projects();show(active)}};
+for(const name of Object.keys(pages))button(document.querySelector('nav'),name,()=>show(name));
+projects();show('Chat');setInterval(remind,30000);
