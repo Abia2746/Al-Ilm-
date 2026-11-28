@@ -544,8 +544,10 @@ function study() {
   }
 }
 function importer(parent, target, solution = false) {
-  let choices = null;
+  let choices = null,
+    revision = 0;
   target.addEventListener('input', () => {
+    revision++;
     choices = null;
     delete target.dataset.firstPage;
   });
@@ -561,6 +563,7 @@ function importer(parent, target, solution = false) {
   const f = input(parent, 'Import TXT, PDF or Office file', 'file');
   f.accept = '.txt,.pdf,.docx,.pptx,.xlsx';
   f.onchange = async () => {
+    const request = ++revision;
     try {
       const file = f.files[0];
       if (!file) return;
@@ -571,6 +574,7 @@ function importer(parent, target, solution = false) {
           'X-Read-Scan': method.selectedIndex === 1 ? 'yes' : 'no',
           'X-Blue-Key': method.selectedIndex === 2 ? 'yes' : 'no',
         });
+        if (request !== revision) return;
         choices = out.blueChoices ?? null;
         target.value = out.text;
         target.dataset.firstPage = String(out.first);
@@ -587,17 +591,20 @@ function importer(parent, target, solution = false) {
         const result = await api('office/read', file, 'application/octet-stream', {
           'X-Office-Format': kind,
         });
+        if (request !== revision) return;
         target.value = result.text;
         choices = null;
         delete target.dataset.firstPage;
         status.textContent = 'Office text imported. Review the excerpt before using it.';
       } else {
-        target.value = await file.text();
+        const text = await file.text();
+        if (request !== revision) return;
+        target.value = text;
         choices = null;
         delete target.dataset.firstPage;
       }
     } catch (err) {
-      status.textContent = err.message;
+      if (request === revision) status.textContent = err.message;
     }
   };
   return () => choices;
@@ -1189,6 +1196,13 @@ function artifacts() {
   button(panel, 'New page', () => {
     pages.push({ title: '', body: '', history: [] });
     p.pageIndex = pages.length - 1;
+    save();
+    show(active);
+  });
+  button(panel, 'Delete this page', () => {
+    if (!confirm('Delete this project page and all its saved versions?')) return;
+    pages.splice(index, 1);
+    p.pageIndex = Math.max(0, Math.min(index, pages.length - 1));
     save();
     show(active);
   });

@@ -130,67 +130,94 @@ def model_path(mode, name=None):
     return file
 
 
+def chat_candidates(file, allow_fallback):
+    smaller = [
+        f
+        for f in configured()
+        if allow_fallback and f.stat().st_size < file.stat().st_size
+    ]
+    return [file, smaller[0]] if smaller else [file]
+
+
 def run(messages, mode, schema=None, name=None):
-    file = model_path(mode, name)
+    files = chat_candidates(model_path(mode, name), not schema and not name)
     if not slots.acquire(timeout=5):
         raise ValueError("Local model is busy. Try again after the current response.")
     try:
-        proc = subprocess.run(
-            ["node", str(Path(__file__).with_name("gguf.mjs"))],
-            input=json.dumps(
-                {
-                    "messages": messages,
-                    "mode": mode,
-                    "modelPath": str(file.resolve()),
-                    "schema": schema,
-                }
-            ),
-            text=True,
-            capture_output=True,
-            timeout=240,
-            check=True,
-        )
-        return json.loads(proc.stdout)
-    finally:
-        slots.release()
-
-
-def stream_chat(messages, mode):
-    file = model_path(mode)
-    if not slots.acquire(timeout=5):
-        raise ValueError("Local model is busy.")
-    try:
-        with subprocess.Popen(
-            ["node", str(Path(__file__).with_name("gguf.mjs"))],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-        ) as proc:
-            timer = threading.Timer(240, proc.kill)
-            timer.start()
+        for i, file in enumerate(files):
             try:
-                proc.stdin.write(
-                    json.dumps(
+                proc = subprocess.run(
+                    ["node", str(Path(__file__).with_name("gguf.mjs"))],
+                    input=json.dumps(
                         {
                             "messages": messages,
                             "mode": mode,
                             "modelPath": str(file.resolve()),
-                            "stream": True,
+                            "schema": schema,
                         }
-                    )
+                    ),
+                    text=True,
+                    capture_output=True,
+                    timeout=240,
+                    check=True,
                 )
-                proc.stdin.close()
-                final = False
-                for line in proc.stdout:
-                    event = json.loads(line)
-                    final = final or "final" in event
+                return json.loads(proc.stdout)
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                if i + 1 == len(files):
+                    raise
+    finally:
+        slots.release()
+
+
+def _stream_file(file, messages, mode):
+    with subprocess.Popen(
+        ["node", str(Path(__file__).with_name("gguf.mjs"))],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    ) as proc:
+        timer = threading.Timer(240, proc.kill)
+        timer.start()
+        try:
+            proc.stdin.write(
+                json.dumps(
+                    {
+                        "messages": messages,
+                        "mode": mode,
+                        "modelPath": str(file.resolve()),
+                        "stream": True,
+                    }
+                )
+            )
+            proc.stdin.close()
+            final = False
+            for line in proc.stdout:
+                event = json.loads(line)
+                final = final or "final" in event
+                yield event
+            if proc.wait() != 0 or not final:
+                raise ValueError("Local generation ended before a full response.")
+        finally:
+            timer.cancel()
+            if proc.poll() is None:
+                proc.kill()
+
+
+def stream_chat(messages, mode):
+    files = chat_candidates(model_path(mode), True)
+    if not slots.acquire(timeout=5):
+        raise ValueError("Local model is busy.")
+    try:
+        for i, file in enumerate(files):
+            emitted = False
+            try:
+                for event in _stream_file(file, messages, mode):
+                    emitted = True
                     yield event
-                if proc.wait() != 0 or not final:
-                    raise ValueError("Local generation ended before a full response.")
-            finally:
-                timer.cancel()
-                if proc.poll() is None:
-                    proc.kill()
+                return
+            except (BrokenPipeError, ValueError, subprocess.SubprocessError):
+                if emitted or i + 1 == len(files):
+                    raise
     finally:
         slots.release()

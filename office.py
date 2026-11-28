@@ -125,6 +125,16 @@ def extract_file(kind, data):
     source = io.BytesIO(data)
     try:
         with ZipFile(source) as archive:
+            required_part = {
+                "docx": "word/document.xml",
+                "pptx": "ppt/presentation.xml",
+                "xlsx": "xl/workbook.xml",
+            }[kind]
+            if (
+                required_part not in archive.namelist()
+                or "[Content_Types].xml" not in archive.namelist()
+            ):
+                raise ValueError("File contents do not match the chosen Office format.")
             parts = archive.infolist()
             if (
                 len(parts) > 2000

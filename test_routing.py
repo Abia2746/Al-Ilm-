@@ -86,3 +86,31 @@ class Routing(unittest.TestCase):
             self.assertEqual(measured_model(files, "High", report), files[1])
             files[0].write_bytes(b"replacement")
             self.assertIsNone(measured_model(files, "High", report))
+
+    def test_stream_fallback_only_before_visible_output(self):
+        from unittest.mock import patch
+        from local_model import stream_chat
+
+        def fail(file, messages, mode):
+            if file == "large":
+                raise ValueError("model exited")
+            yield {"final": {"model": "small"}}
+
+        def partial(file, messages, mode):
+            yield {"delta": "Started"}
+            raise ValueError("model exited")
+
+        with (
+            patch("local_model.model_path", return_value="large"),
+            patch("local_model.chat_candidates", return_value=["large", "small"]),
+        ):
+            with patch("local_model._stream_file", side_effect=fail):
+                self.assertEqual(
+                    list(stream_chat([], "High")), [{"final": {"model": "small"}}]
+                )
+            with patch("local_model._stream_file", side_effect=partial) as adapter:
+                stream = stream_chat([], "High")
+                self.assertEqual(next(stream), {"delta": "Started"})
+                with self.assertRaises(ValueError):
+                    next(stream)
+                self.assertEqual(adapter.call_count, 1)

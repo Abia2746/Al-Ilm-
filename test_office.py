@@ -59,3 +59,5 @@ class OfficeFiles(unittest.TestCase):
                 )
         with self.assertRaises(ValueError):
             extract_file("docx", b"unreadable")
+        with self.assertRaises(ValueError):
+            extract_file("pptx", export_file("docx", "Title", "wrong format"))

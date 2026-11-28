@@ -69,11 +69,23 @@ python3 publish_patch.py . README.md proposed.patch --approve-draft-pr
 
 Use models and external integrations under their applicable licences and account eligibility. Optional runtimes and model weights are supplied separately. The app has no hosted inference fallback.
 
+## New workspace workflows
+
+- In Chat, attach a TXT, PDF, Word, PowerPoint or Excel file and inspect the excerpt before sending. Select **Find relevant past messages** to include material from earlier conversations in this project. Expand the source disclosure on your sent message to see the excerpts used.
+- Choose **Branch from this reply** to keep the original conversation and continue from that point. **Save as editable page** opens a copy in Artifacts. Project pages autosave locally. Save snapshots under **Saved versions**; the latest 20 snapshots are retained per page.
+- In Artifacts, export Word documents, PowerPoint slides or Excel workbooks. Markdown headings begin slide sections and CSV input supplies spreadsheet cells. To enable Office reading and writing, install `python-docx==1.2.0 python-pptx==1.0.2 openpyxl==3.1.5` on the personal host with pip. Spreadsheets preserve formula-like input as literal text when exporting.
+- In Source research, **Research brief** sends only the entered question to Wikipedia and Crossref. Review the source passages, optionally request a local interpretation, then download the report or open it as a project page.
+- In Past papers, filter the index and use **Quiz matching multiple-choice questions** for a scored session. An explicit single-letter key and a complete ordered option list are required. Questions missed in previous sessions come first. Written answers are preserved.
+- In Voice, transcribe a clip or enter a transcript, then choose **Ask using transcript**. Replies join the project conversation. Device speech is optional. In Images, **Use camera frame** stops the camera after capturing one still. Select **Study flow diagram** to draw and export a PNG from your own stages or a local model's draft.
+- In Settings, add a named project skill. Select it in Chat to include your instructions on each turn. Guided study and essay feedback also ship with the workspace.
+- For host GGUF models, Extra High reviews a first draft before returning the answer. Set `ALILM_CONTEXT_TOKENS` to an integer from 1024 to 32768 to request a different context window; model training limits, available RAM and runtime support apply. The default is 2048.
+- With one or more distinctly named local models in `ALILM_GGUF`, run `python3 benchmark_review.py --profile routing.json`. Set `ALILM_ROUTING_PROFILE` to that file when starting the host. High and Extra High prefer the highest exact score for that mode and use median latency to break ties. Stale or incomplete measurements revert to size-based routing. If an ordinary host chat fails before output, it can retry with a smaller installed model.
+
 ## Verify
 
 ```sh
 node --test academic.test.mjs
-python3 -m unittest test_server test_media_coding test_jobs test_routing -v
+python3 -m unittest test_server test_media_coding test_jobs test_routing test_office -v
 node benchmark.mjs
 python3 -m unittest test_ui -v
 ALILM_BROWSER=webkit python3 -m unittest test_ui -v

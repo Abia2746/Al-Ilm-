@@ -413,3 +413,30 @@ test('multiple-choice practice accepts a single explicit key and unique contiguo
   ])
     assert.equal(keyedOptions({ ...row, ...invalid }), null);
 });
+
+test('project backups retain editable pages, restored versions, skill selection and prior source context', () => {
+  const p = fresh('Study');
+  p.pages = [
+    { title: 'Plan', body: 'New text', history: [{ title: 'Plan', body: 'Earlier text' }] },
+  ];
+  p.skills = [{ name: 'Question coach', instructions: 'Ask one short question.' }];
+  p.activeSkill = 'Question coach';
+  p.chat = [
+    {
+      role: 'user',
+      content: 'My question',
+      excerpt: 'Source material',
+      memoryHits: [{ title: 'Prior chat', quote: 'Recall material' }],
+    },
+  ];
+  const restore = () =>
+    restoreProjects(JSON.stringify({ projects: [p], selected: 0 }), validateResponse)[0];
+  assert.deepEqual(restore().pages, p.pages);
+  assert.deepEqual(restore().chat, p.chat);
+  assert.equal(restore().activeSkill, 'Question coach');
+  p.skills.push({ ...p.skills[0] });
+  assert.throws(restore);
+  p.skills.pop();
+  p.pages[0].history = [{ body: 'Missing title' }];
+  assert.throws(restore);
+});

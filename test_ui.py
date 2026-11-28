@@ -430,6 +430,9 @@ class WorkspaceBrowser(unittest.TestCase):
         with self.page.expect_download() as event:
             self.click("Download Office file")
         self.assertEqual(Document(event.value.path()).paragraphs[0].text, "Study notes")
+        self.page.once("dialog", lambda dialog: dialog.accept())
+        self.click("Delete this page")
+        self.assertEqual(self.page.get_by_label("Document text").input_value(), "")
         self.click("Chat")
         self.click("Branch from this reply")
         self.page.get_by_text("Explain retrieval (branch)", exact=True).click()
