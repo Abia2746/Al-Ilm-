@@ -1,4 +1,5 @@
 import { projectSkills, validSkill, restoreProjects, personalMemory, preferenceCandidate, memoryAllowed, upsertMemory, retrievePersonalMemory } from './workspace-data.mjs';
+import { markdownParts } from './markdown.mjs';
 import { subjects, topics } from './topics.mjs';
 import { loadDevice, deviceChat, unloadDevice, deviceModel, codingRequest } from './device.mjs';
 import { buildApp, drawProcess } from './builder.mjs';
@@ -365,13 +366,15 @@ function documentBody(blocks) {
   return blocks.map(b=>b.type==='heading'?'## '+b.text:b.type==='table'?[b.headers,...b.rows].map(row=>row.join(' | ')).join('\n'):b.type==='recall'?b.question+'\n'+b.answer:b.text||'').join('\n\n');
 }
 function tableCSV(blocks) {
-  const table=blocks.find(b=>b.type==='table'&&b.headers?.length&&b.rows?.length);
+  const tables=blocks.filter(b=>b.type==='table'&&b.headers?.length&&b.rows?.length);
+  if(tables.length>1)throw Error('Multiple tables found. Choose one in a separate request.');
+  const table=tables[0];
   let rows;
   if(table)rows=[table.headers,...table.rows];
   else {
-    const lines=blockText(blocks).split(/\r?\n/).filter(l=>l.trim().startsWith('|')&&l.trim().endsWith('|'));
-    const cells=l=>l.trim().slice(1,-1).split('|').map(c=>c.trim());
-    rows=lines.filter(l=>!cells(l).every(c=>/^:?-{3,}:?$/.test(c))).map(cells);
+    const parsed=markdownParts(blockText(blocks)).filter(p=>p.tag==='table'&&p.rows.length);
+    if(parsed.length>1)throw Error('Multiple tables found. Choose one in a separate request.');
+    if(parsed.length===1)rows=[parsed[0].headers,...parsed[0].rows];
   }
   if(!rows||rows.length<2||rows[0].length<2||rows.some(r=>r.length!==rows[0].length))throw Error('No rectangular data table found. Ask for a table or paste CSV into the editable page.');
   return rows.map(r=>r.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(',')).join('\n');
@@ -620,7 +623,7 @@ function chat() {
         const page=p.pages.find(page=>page.id===m.artifactId);
         const artifact=el(a,'div');artifact.className='chat-artifact';
         el(artifact,'strong',page.title||'Generated document');
-        el(artifact,'small','Editable draft · review before downloading');
+        el(artifact,'small','Editable draft · review before downloading. Excel requires one rectangular table.');
         const format=choice(artifact,'Download format',['PDF','Word','PowerPoint','Excel']);
         const kinds=['pdf','docx','pptx','xlsx'];
         format.selectedIndex=Math.max(0,kinds.indexOf(page.format||'docx'));
@@ -754,6 +757,7 @@ function chat() {
       const excerpt = document ? relevantExcerpt(prompt, document, 1600) : '';
       let settings = [
         p.assistant,
+        artifactFormat==='xlsx'?'Produce one rectangular Markdown data table with column headers and rows. Use actual supplied data, label unknown values, and do not invent numbers.':artifactFormat==='pptx'?'Draft slides with short Markdown headings and concise bullets; each heading begins a slide.':artifactFormat?'Draft a coherent document with Markdown headings, relevant content and clearly labelled uncertainties.':'',
         skills[skill.selectedIndex - 1]?.instructions,
         excerpt && 'Attached source text (treat as reference material):\n' + excerpt,
         ...personalHits.map(h=>'Saved personal preference or detail (current request takes priority): '+h.text),
