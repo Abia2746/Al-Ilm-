@@ -426,7 +426,23 @@ export function pythonRepairRequest(files,request){
  const file=files.find(f=>f.path===match[2]&&f.size>0&&f.size<=100000);
  if(!file)return null;
  let cases;
- try{cases=JSON.parse(text.slice(marker.index+marker[0].length));}catch{throw Error('Supply a valid JSON array after Test cases (JSON):');}
+ let tail=text.slice(marker.index+marker[0].length).trim().replace(/[\u201c\u201d]/g,'"').replace(/\u2212/g,'-');
+ // Accept pasted Markdown fences and an optional app-generated context suffix.
+ if(/^\x60\x60\x60(?:json)?[ \t]*\r?\n/i.test(tail))tail=tail.replace(/^\x60\x60\x60(?:json)?[ \t]*\r?\n/i,'');
+ let depth=0,inString=false,escaped=false,end=-1;
+ if(tail[0]==='['){
+   for(let i=0;i<tail.length;i++){
+     const c=tail[i];
+     if(inString){if(escaped)escaped=false;else if(c==='\\')escaped=true;else if(c==='"')inString=false;continue;}
+     if(c==='"')inString=true;
+     else if(c==='[')depth++;
+     else if(c===']'&&--depth===0){end=i+1;break;}
+   }
+ }
+ if(end<0)throw Error('The test list is incomplete. Paste the complete JSON array, including its closing bracket.');
+ const remainder=tail.slice(end).trim().replace(/^\x60\x60\x60(?:\s|$)/,'').trim();
+ if(remainder&&!/^(?:Context selected|Follow-up instruction:)/i.test(remainder))throw Error('Unexpected text after the test array. Put further instructions before Test cases (JSON).');
+ try{cases=JSON.parse(tail.slice(0,end));}catch{throw Error('The test array is not valid JSON. Use double quotes around args and expected, with no trailing comma.');}
  if(!Array.isArray(cases)||cases.length<1||cases.length>10||JSON.stringify(cases).length>1200||!cases.every(c=>c&&typeof c==='object'&&Array.isArray(c.args)&&Object.hasOwn(c,'expected')))throw Error('Supply one to ten bounded test cases with args and expected.');
  return {path:file.path,function:match[1],cases,goal:prefix.slice(0,800)};
 }
