@@ -110,6 +110,18 @@ class LiveModel(unittest.TestCase):
         self.assertTrue(app["sections"])
         self.assertIn(app["sections"][0]["kind"], ("checklist", "notes", "recall"))
 
+    def test_diagram(self):
+        diagram = self.post(
+            "/api/diagram",
+            {
+                "prompt": "Study process: encode the material, store it in memory, then retrieve it."
+            },
+        )["diagram"]
+        self.assertTrue(2 <= len(diagram["stages"]) <= 6)
+        self.assertTrue(
+            all(isinstance(s, str) and s.strip() for s in diagram["stages"])
+        )
+
     def test_generated_card(self):
         with tempfile.TemporaryDirectory() as d:
             queue = Jobs(Path(d) / "jobs", generate)

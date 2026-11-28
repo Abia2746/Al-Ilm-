@@ -609,3 +609,71 @@ class WorkspaceBrowser(unittest.TestCase):
             "Camera permission denied"
         ).wait_for()
         self.assertTrue(self.page.get_by_label("Image on this device").is_enabled())
+
+    def test_project_skill_controls_actual_model_request(self):
+        import json
+
+        self.click("Settings")
+        self.page.get_by_text("Project skills", exact=True).click()
+        self.fill("Skill name", "Recall coach")
+        self.fill("Skill instructions", "Ask about retrieval before giving a hint.")
+        self.click("Save skill")
+        self.click("Chat")
+        self.page.get_by_label("Chat skill", exact=True).select_option("Recall coach")
+        messages = []
+
+        def respond(route):
+            messages.extend(route.request.post_data_json["messages"])
+            route.fulfill(
+                content_type="application/json",
+                body=json.dumps(
+                    {
+                        "model": "fixture",
+                        "response": json.dumps(
+                            {
+                                "blocks": [
+                                    {
+                                        "type": "paragraph",
+                                        "text": "What can you recall?",
+                                    }
+                                ]
+                            }
+                        ),
+                    }
+                ),
+            )
+
+        self.page.route("**/api/chat", respond)
+        self.fill("Message", "Help me study")
+        self.click("Send to local model")
+        self.page.get_by_text("What can you recall?").wait_for()
+        self.assertIn(
+            "Ask about retrieval before giving a hint.", messages[-1]["content"]
+        )
+        self.page.reload()
+        self.assertEqual(
+            self.page.get_by_label("Chat skill", exact=True).input_value(),
+            "Recall coach",
+        )
+
+    def test_editable_flow_diagram_png(self):
+        from PIL import Image
+
+        self.click("Images")
+        self.page.get_by_text("Study flow diagram").click()
+        self.fill("Diagram title", "Recall process")
+        self.fill(
+            "Diagram stages (one per line)",
+            "Encode material\nRetrieve from memory\nCheck against notes",
+        )
+        self.click("Preview diagram")
+        self.page.get_by_role(
+            "img",
+            name="Recall process. Encode material. Retrieve from memory. Check against notes",
+        ).wait_for()
+        with self.page.expect_download() as item:
+            self.click("Download diagram PNG")
+        with Image.open(item.value.path()) as png:
+            self.assertEqual(png.format, "PNG")
+            self.assertEqual(png.width, 920)
+            self.assertGreater(len(png.getcolors(2000000)), 50)

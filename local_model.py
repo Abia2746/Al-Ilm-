@@ -1,6 +1,7 @@
 """Optional local GGUF execution and constrained output schemas."""
 
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -27,6 +28,9 @@ FINDINGS = record(
     findings=array(record(claim=STR, source={"type": "integer"}, quote=STR))
 )
 SHORT = {"type": "string", "minLength": 1, "maxLength": 100}
+DIAGRAM = record(
+    title=SHORT, stages={"type": "array", "minItems": 2, "maxItems": 6, "items": SHORT}
+)
 APP = record(
     title=SHORT,
     sections={
@@ -73,6 +77,38 @@ def configured():
     return sorted(files, key=lambda f: f.stat().st_size)
 
 
+def measured_model(files, mode, profile):
+    """Use comparable completed runs only. A replaced weight file needs remeasurement."""
+    if (
+        mode not in ("High", "Extra High")
+        or profile.get("benchmark") != "reasoning-six-v1"
+    ):
+        return None
+    choices = []
+    for file in files:
+        entry = profile.get("files", {}).get(str(file.resolve()), {})
+        stat = file.stat()
+        if (
+            entry.get("size") != stat.st_size
+            or entry.get("mtime_ns") != stat.st_mtime_ns
+        ):
+            return None
+        run = entry.get("modes", {}).get(mode, {})
+        exact = run.get("exact")
+        seconds = run.get("median_seconds")
+        if (
+            run.get("n") != 6
+            or type(exact) is not int
+            or not 0 <= exact <= 6
+            or not isinstance(seconds, (int, float))
+            or not math.isfinite(seconds)
+            or seconds <= 0
+        ):
+            return None
+        choices.append((-exact, seconds, str(file), file))
+    return min(choices)[-1] if choices else None
+
+
 def model_path(mode, name=None):
     files = configured()
     if not files:
@@ -80,7 +116,15 @@ def model_path(mode, name=None):
     level = ["Instant", "Medium", "High", "Extra High"].index(mode)
     file = files[round(level * (len(files) - 1) / 3)]
     if name:
-        file = next((f for f in files if f.name == name), file)
+        file = next((f for f in files if f.name == name), None)
+        if file is None:
+            raise ValueError("Requested local model is unavailable.")
+    elif profile_path := os.getenv("ALILM_ROUTING_PROFILE"):
+        try:
+            profile = json.loads(Path(profile_path).read_text())
+            file = measured_model(files, mode, profile) or file
+        except (OSError, ValueError, AttributeError, TypeError) as error:
+            raise ValueError("The local routing profile is unreadable.") from error
     return file
 
 

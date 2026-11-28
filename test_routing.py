@@ -57,3 +57,28 @@ class Routing(unittest.TestCase):
         self.assertEqual(auto_mode([{"content": "Evaluate the claim"}]), "High")
         self.assertEqual(auto_mode([{"content": "Explain this"}]), "Medium")
         self.assertEqual(auto_mode([{"content": "Hello"}]), "Instant")
+
+    def test_measured_routing_selects_higher_score_then_latency_and_declines_stale_files(
+        self,
+    ):
+        from local_model import measured_model
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as directory:
+            files = [Path(directory) / name for name in ["small", "big"]]
+            report = {"benchmark": "reasoning-six-v1", "files": {}}
+            for i, file in enumerate(files):
+                file.write_bytes(b"a" * (i + 1))
+                report["files"][str(file.resolve())] = {
+                    "size": file.stat().st_size,
+                    "mtime_ns": file.stat().st_mtime_ns,
+                    "modes": {
+                        "High": {"n": 6, "exact": 5 - i, "median_seconds": 4 - i}
+                    },
+                }
+            self.assertEqual(measured_model(files, "High", report), files[0])
+            report["files"][str(files[1].resolve())]["modes"]["High"]["exact"] = 5
+            self.assertEqual(measured_model(files, "High", report), files[1])
+            files[0].write_bytes(b"replacement")
+            self.assertIsNone(measured_model(files, "High", report))

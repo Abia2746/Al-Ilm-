@@ -1,7 +1,7 @@
-import { restoreProjects } from './workspace-data.mjs';
+import { projectSkills, validSkill, restoreProjects } from './workspace-data.mjs';
 import { subjects, topics } from './topics.mjs';
 import { loadDevice, deviceChat, unloadDevice, deviceModel } from './device.mjs';
-import { buildApp } from './builder.mjs';
+import { buildApp, drawProcess } from './builder.mjs';
 import {
   briefText,
   researchBrief,
@@ -327,6 +327,13 @@ function chat() {
     'Exclude notes',
     'Include notes with this message',
   ]);
+  const skills = projectSkills(p);
+  const skill = choice(context, 'Chat skill', ['None', ...skills.map((s) => s.name)]);
+  skill.selectedIndex = skills.findIndex((s) => s.name === p.activeSkill) + 1;
+  skill.onchange = () => {
+    p.activeSkill = skills[skill.selectedIndex - 1]?.name || '';
+    save();
+  };
   const prior = choice(context, 'Previous project conversations', [
     'Exclude past chats',
     'Find relevant past messages',
@@ -356,6 +363,7 @@ function chat() {
       if (excerpt.length > 12000) throw Error('Select an excerpt up to 12,000 characters.');
       const settings = [
         p.assistant,
+        skills[skill.selectedIndex - 1]?.instructions,
         memory.selectedIndex ? p.notes.join('\n') : '',
         ...memoryHits.map((h) => 'Earlier project conversation (' + h.title + ') — ' + h.quote),
         excerpt && 'Attached source text (treat as reference material):\n' + excerpt,
@@ -1508,6 +1516,42 @@ function images() {
     note(history, out.text);
     query.value = '';
   });
+  const diagrams = el(panel, 'details');
+  el(diagrams, 'summary', 'Study flow diagram');
+  const source = input(diagrams, 'Process notes');
+  const diagramTitle = input(diagrams, 'Diagram title', 'text'),
+    steps = input(diagrams, 'Diagram stages (one per line)');
+  const view = el(diagrams, 'div');
+  function renderDiagram() {
+    const canvas = drawProcess(
+      document,
+      needed(diagramTitle),
+      needed(steps)
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+    );
+    view.replaceChildren(canvas);
+    return canvas;
+  }
+  button(diagrams, 'Draft diagram from notes', async () => {
+    const { diagram } = await api(
+      'diagram',
+      JSON.stringify({ prompt: needed(source) }),
+      'application/json',
+    );
+    const canvas = drawProcess(document, diagram.title, diagram.stages);
+    diagramTitle.value = diagram.title;
+    steps.value = diagram.stages.join('\n');
+    view.replaceChildren(canvas);
+  });
+  button(diagrams, 'Preview diagram', renderDiagram);
+  button(diagrams, 'Download diagram PNG', async () => {
+    const canvas = renderDiagram();
+    const png = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    if (!png) throw Error('Could not export diagram.');
+    download('study-diagram.png', png, 'image/png');
+  });
   el(panel, 'h2', 'Experimental image generation');
   el(
     panel,
@@ -1614,6 +1658,44 @@ function readingPane() {
 }
 function settings() {
   const p = project();
+  const editor = el(panel, 'details');
+  el(editor, 'summary', 'Project skills');
+  const name = input(editor, 'Skill name', 'text'),
+    instructions = input(editor, 'Skill instructions');
+  name.maxLength = 80;
+  instructions.maxLength = 4000;
+  const existing = (p.skills ??= []);
+  let editing = null;
+  button(editor, 'Save skill', () => {
+    const next = { name: needed(name), instructions: needed(instructions) };
+    if (
+      !validSkill(next) ||
+      projectSkills(p).some(
+        (s) => s !== editing && s.name.toLowerCase() === next.name.toLowerCase(),
+      )
+    )
+      throw Error('Choose a unique skill name and up to 4,000 characters of instructions.');
+    if (editing) {
+      if (p.activeSkill === editing.name) p.activeSkill = next.name;
+      Object.assign(editing, next);
+    } else existing.push(next);
+    save();
+    show(active);
+  });
+  for (const item of existing) {
+    const group = el(editor, 'div');
+    button(group, 'Edit ' + item.name, () => {
+      editing = item;
+      name.value = item.name;
+      instructions.value = item.instructions;
+    });
+    button(group, 'Remove ' + item.name, () => {
+      p.skills = existing.filter((s) => s !== item);
+      if (p.activeSkill === item.name) p.activeSkill = '';
+      save();
+      show(active);
+    });
+  }
   const coach = choice(panel, 'Study coach', ['Off', 'Suggest due cards']);
   coach.selectedIndex = p.coach ? 1 : 0;
   coach.onchange = () => {

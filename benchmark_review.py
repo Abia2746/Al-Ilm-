@@ -1,9 +1,13 @@
 """Compare one- and two-pass GGUF answers on short, reproducible reasoning probes."""
 
+import argparse
 import json
+import os
+import tempfile
+from pathlib import Path
 import statistics
 import time
-from local_model import run
+from local_model import run, configured
 
 CASES = [
     (
@@ -34,12 +38,13 @@ def score(text, expected):
     return text.casefold().strip().strip(".").replace(" ", "") == expected
 
 
-if __name__ == "__main__":
+def measure(file):
+    modes = {}
     for mode in ["High", "Extra High"]:
         records = []
         for prompt, expected in CASES:
             start = time.monotonic()
-            out = run([{"role": "user", "content": prompt}], mode)
+            out = run([{"role": "user", "content": prompt}], mode, name=file.name)
             answer = json.loads(out["response"])["blocks"][0]["text"]
             records.append(
                 {
@@ -48,9 +53,15 @@ if __name__ == "__main__":
                     "seconds": round(time.monotonic() - start, 2),
                 }
             )
+        modes[mode] = {
+            "n": len(records),
+            "exact": sum(r["correct"] for r in records),
+            "median_seconds": statistics.median(r["seconds"] for r in records),
+        }
         print(
             json.dumps(
                 {
+                    "file": file.name,
                     "mode": mode,
                     "n": len(records),
                     "exact": sum(r["correct"] for r in records),
@@ -60,3 +71,27 @@ if __name__ == "__main__":
             ),
             flush=True,
         )
+
+    stat = file.stat()
+    return {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns, "modes": modes}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--profile", type=Path, help="Save a measured high-budget routing profile."
+    )
+    args = parser.parse_args()
+    files = configured()
+    if not files or len({f.name for f in files}) != len(files):
+        parser.error("Configure local GGUF models with distinct filenames.")
+    report = {
+        "benchmark": "reasoning-six-v1",
+        "files": {str(f.resolve()): measure(f) for f in files},
+    }
+    if args.profile:
+        with tempfile.NamedTemporaryFile(
+            "w", dir=args.profile.parent, delete=False
+        ) as handle:
+            json.dump(report, handle)
+        os.replace(handle.name, args.profile)

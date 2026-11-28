@@ -1,3 +1,29 @@
+export const studySkills = [
+  {
+    name: 'Guided study',
+    instructions:
+      'Tutor me one question at a time. First ask what I already know. After I answer, identify one specific gap and offer one hint before showing a worked answer. Use the conversation so far.',
+  },
+  {
+    name: 'Essay feedback',
+    instructions:
+      'Read my question, answer and any supplied marking criteria. Identify the argument, quote one concrete strength and one gap in my wording, then suggest one revision. Distinguish provided criteria from your own suggestions. Avoid inventing marks.',
+  },
+];
+export function projectSkills(project) {
+  return [...studySkills, ...(project.skills || [])];
+}
+export function validSkill(skill) {
+  return (
+    !!skill &&
+    typeof skill.name === 'string' &&
+    !!skill.name.trim() &&
+    skill.name.length <= 80 &&
+    typeof skill.instructions === 'string' &&
+    !!skill.instructions.trim() &&
+    skill.instructions.length <= 4000
+  );
+}
 export function fresh(name) {
   return {
     name,
@@ -120,6 +146,13 @@ export function restoreProjects(raw, validateBlocks) {
     requireValue(!chat.length || chat[0].role === 'user');
   }
   for (const p of imported.projects) {
+    if (p.skills !== undefined)
+      requireValue(
+        Array.isArray(p.skills) &&
+          p.skills.every(validSkill) &&
+          new Set(projectSkills(p).map((s) => s.name.toLowerCase())).size ===
+            projectSkills(p).length,
+      );
     if (p.pages !== undefined) {
       const validPage = (page) => page && string(page.title) && string(page.body);
       requireValue(
