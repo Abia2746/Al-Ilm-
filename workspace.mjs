@@ -713,7 +713,7 @@ function sourceEditor(parent,path,initial='',provenance='Local draft',repository
     });
   }
 }
-function renderPreparedChange(parent,review){
+function renderPreparedChange(parent,review,message){
   const card=el(parent,'section');card.className='repository-edit-panel';
   el(card,'h3','Review proposed repository change');
   note(card,review.repo+' · '+review.path+' · base '+review.base.slice(0,12));
@@ -730,11 +730,22 @@ function renderPreparedChange(parent,review){
     if(review.published)throw Error('This change has already been published.');
     if(!confirm('Publish this exact reviewed diff to a new branch in '+review.repo+' and create a draft pull request? Main will not change.'))return;
     busy=true;
+    result.replaceChildren();note(result,'Publishing the approved change to GitHub…');
+    status.textContent='Publishing approved change…';
     try{
-      review.published=await window.alIlmCloud.githubConnection({action:'publish',plan_id:review.plan_id,approve:true});
-      card.replaceChildren();renderPreparedChange(card,review);
-    }catch(err){result.replaceChildren();note(result,err.message+' Send the editing request again if the review expired or the base changed.');}
-    finally{busy=false;}
+      const receipt=await window.alIlmCloud.githubConnection({action:'publish',plan_id:review.plan_id,approve:true});
+      if(!receipt.published||!/^[a-f0-9]{40}$/.test(receipt.commit||'')||!String(receipt.url||'').startsWith('https://github.com/'+review.repo+'/'))throw Error('GitHub publication could not be confirmed.');
+      review.published=receipt;
+      // Persist the confirmed receipt, replacing the stale pre-publication message.
+      message.model='GitHub · publication result';
+      message.blocks=[{type:'paragraph',text:'GitHub confirmed the approved change to '+review.repo+'/'+review.path+'. Commit: '+receipt.commit+'. Branch: '+receipt.branch+'.'},{type:'paragraph',text:receipt.warning||'Draft pull request created. Main was not changed.'},{type:'paragraph',text:'[Open confirmed GitHub change]('+receipt.url+')'}];
+      delete message.repository;
+      pendingRepositoryReviews.delete(message);
+      save();
+      card.replaceChildren();renderPreparedChange(card,review,message);
+      status.textContent=receipt.warning?'Commit confirmed · pull request not confirmed':'GitHub commit and draft pull request confirmed';
+    }catch(err){result.replaceChildren();note(result,err.message+' Check GitHub before retrying: an unconfirmed response may still have created a branch or commit.');status.textContent='Publication status needs verification';}
+    finally{busy=false;if(review.published&&active==='Chat'&&project().chat.includes(message))chat();}
   },true);
   button(card,'Discard review',()=>{card.replaceChildren();note(card,'Review discarded locally. No repository write performed. Send a new editing request to prepare another change.');});
 }
@@ -1013,7 +1024,7 @@ function chat() {
       for(const report of m.dataReports||[])renderDataReport(a,report);
       if(m.model==='GitHub · code editing'&&window.alIlmCloud?.githubConnection){
         const review=pendingRepositoryReviews.get(m);
-        if(review)renderPreparedChange(a,review);
+        if(review)renderPreparedChange(a,review,m);
         else repositoryEditPanel(a,p.chat[messageIndex-1]?.content||'',m.repository||null);
       }
       else if(m.repository&&window.alIlmCloud?.readRepository)repositoryExplorer(a,m.repository);
