@@ -68,6 +68,37 @@ async function request(path, body = '', headers = {}) {
     pending = null;
   }
 }
+// Tab-scoped opaque continuation capability. Never store GitHub tokens,
+// authorization codes, or pending publication approvals in browser storage.
+const resumeKey='alilm.github.tab.v1', repoKey='alilm.github.selection.v1';
+let tabHandle;
+function continuationHandle(){
+  if(tabHandle)return tabHandle;
+  try{
+    const prior=sessionStorage.getItem(resumeKey);
+    if(/^[a-f0-9]{64}$/.test(prior||''))return tabHandle=prior;
+    const fresh=Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('');
+    sessionStorage.setItem(resumeKey,fresh);
+    return tabHandle=fresh;
+  }catch{return undefined;}
+}
+function rememberedRepo(){
+  try{
+    const item=JSON.parse(sessionStorage.getItem(repoKey)||'null');
+    if(item&&typeof item.login==='string'&&typeof item.repo==='string')return item;
+  }catch{}
+  return null;
+}
+function rememberRepo(state){
+  if(!state?.connected||!state.login||!state.repo)return;
+  try{sessionStorage.setItem(repoKey,JSON.stringify({login:state.login,repo:state.repo}));}catch{}
+}
+async function githubCall(payload){
+  const resume_handle=continuationHandle();
+  const result=await request('github/connect',JSON.stringify({...payload,...(resume_handle?{resume_handle}:{})}));
+  if(result.error)throw Error(result.error);
+  return result.json;
+}
 const json = (value, status = 200) =>
   new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
 window.alIlmCloud = {
@@ -91,9 +122,21 @@ window.alIlmCloud = {
     return result.json;
   },
   async githubConnection(payload) {
-    const result=await request('github/connect',JSON.stringify(payload));
-    if(result.error)throw Error(result.error);
-    return result.json;
+    let state=await githubCall(payload);
+    // Restore only an explicitly selected repository for the same verified account.
+    // The server revalidates actual write access before selection. No publication occurs.
+    if(['status','poll'].includes(payload.action)&&state?.connected&&!state.repo){
+      const saved=rememberedRepo();
+      if(saved&&saved.login===state.login){
+        try{state=await githubCall({action:'select',repo:saved.repo});}catch{/* permission changed; show picker */}
+      }
+    }
+    if(payload.action==='select'||payload.action==='status'||payload.action==='poll')rememberRepo(state);
+    if(payload.action==='disconnect'){
+      try{sessionStorage.removeItem(resumeKey);sessionStorage.removeItem(repoKey);}catch{}
+      tabHandle=undefined;
+    }
+    return state;
   },
   async readRepository(payload) {
     const result=await request('github/read',JSON.stringify(payload));
