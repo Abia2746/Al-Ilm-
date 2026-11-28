@@ -8,6 +8,8 @@ import {
   searchScholarly,
   searchWikipedia,
   selectChatTools,
+  publicSearchQuery,
+  validSearchLink,
   verifyDOI,
 } from './research.mjs';
 import { readingSession, inertDocument } from './computer.mjs';
@@ -423,9 +425,10 @@ function chat() {
         const sources = el(a, 'details');
         el(sources, 'summary', 'Retrieved sources (' + m.toolSources.length + ')');
         for (const source of m.toolSources) {
-          if (!/^https:\/\/(?:en\.wikipedia\.org\/w\/index\.php\?oldid=\d+$|doi\.org\/10\.)/.test(source.url)) continue;
+          if (!validSearchLink(source.url)) continue;
           const link = el(sources, 'a', source.title);
           link.href = source.url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+          if(source.provider) el(sources,'small',source.provider+(source.date?' · '+source.date:''));
           note(sources, source.quote);
         }
       }
@@ -599,20 +602,27 @@ function chat() {
           model = 'Tool router';
           modelBlocks = [{type:'paragraph',text:tools.kind === 'url' ? 'Direct website reading is not connected yet. I can search Wikipedia and Crossref by topic, or analyse page text you attach or paste.' : 'This request needs repository access or a code execution sandbox, which is not connected to chat yet. I can still explain or draft code without executing it.'}];
         } else if (tools.research) {
-          const query = prompt.trim().slice(0,300);
-          if (!confirm('Search Wikipedia and Crossref with this public query? Only this query will be sent, not your files, memory or chat history.\n\n'+query)) throw Error('Search cancelled. Your draft is saved.');
+          const query = publicSearchQuery(prompt);
+          if (!confirm('Search public indexes with this query? It will be sent to Wikipedia, Crossref, and on Streamlit to GOV.UK and any operator-enabled general search provider. Files, memory and other chat history are not sent.\n\n'+query)) throw Error('Search cancelled. Your draft is saved.');
           status.textContent='Searching public sources…';
           const request=(url,opts)=>fetch(url,{...opts,signal:abort.signal});
-          const timer=setTimeout(()=>abort.abort(),25000);
+          const timer=setTimeout(()=>abort.abort(),60000);
           let brief;
           try {
-            brief=await researchBrief(query,[{name:'Wikipedia',search:q=>searchWikipedia(q,request)},{name:'Crossref',search:q=>searchScholarly(q,request)}],evidence);
+            const providers=[{name:'Wikipedia',search:q=>searchWikipedia(q,request)},{name:'Crossref',search:q=>searchScholarly(q,request)}];
+            if(window.alIlmCloud?.search){
+              // The Streamlit bridge accepts one operation at a time.
+              let queue=Promise.resolve();
+              const cloudSearch=(q,provider)=>{const next=queue.then(()=>{if(abort.signal.aborted)throw new DOMException('Stopped','AbortError');return window.alIlmCloud.search(q,provider);});queue=next.catch(()=>{});return next;};
+              providers.push({name:'GOV.UK',search:q=>cloudSearch(q,'govuk')},{name:'Brave',search:q=>cloudSearch(q,'brave')});
+            }
+            brief=await researchBrief(query,providers,evidence);
           } finally {clearTimeout(timer);}
           if(abort.signal.aborted)throw new DOMException('Stopped','AbortError');
-          toolSources=brief.hits.slice(0,4).map(h=>({title:h.title.slice(0,300),url:h.url,quote:h.quote.slice(0,800)}));
+          toolSources=brief.hits.filter(h=>validSearchLink(h.url)).slice(0,4).map(h=>({title:h.title.slice(0,300),url:h.url,quote:h.quote.slice(0,800),provider:h.provider,date:h.date||''}));
           model='Public research · retrieved evidence';
-          modelBlocks=[{type:'paragraph',text:toolSources.length?'Retrieved '+toolSources.length+' relevant passages from Wikipedia and Crossref. These are source extracts, not an independently verified synthesis.':'No matching public passages were found. Try a shorter, more specific research query.'}, ...toolSources.flatMap((h,i)=>[{type:'heading',text:'Source '+(i+1)+' · '+h.title},{type:'paragraph',text:h.quote}])];
-          if(brief.failed.length)modelBlocks.push({type:'paragraph',text:'Unavailable providers: '+brief.failed.join(', ')});
+          modelBlocks=[{type:'paragraph',text:toolSources.length?'Retrieved '+toolSources.length+' relevant public search results. These are index snippets or source extracts, not full-page verification or an independently verified synthesis.':'No matching public passages were found. Try a shorter, more specific research query.'}, ...toolSources.flatMap((h,i)=>[{type:'heading',text:'Source '+(i+1)+' · '+h.title},{type:'paragraph',text:h.quote}])];
+          if(brief.failed.length)modelBlocks.push({type:'paragraph',text:'Unavailable or unconfigured providers: '+brief.failed.join(', ')});
         }
         const blocks = modelBlocks || await generateLocal({
           mode: mode.value,
