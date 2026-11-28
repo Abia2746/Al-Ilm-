@@ -21,6 +21,8 @@ import {
   repositoryIntent,
   chooseRepositoryFiles,
   repositoryPassage,
+  markdownAppendRequest,
+  appendMarkdownSection,
   requestedArtifactFormat,
   runDeepResearch,
   aqaPaperPairs,
@@ -711,6 +713,31 @@ function sourceEditor(parent,path,initial='',provenance='Local draft',repository
     });
   }
 }
+function renderPreparedChange(parent,review){
+  const card=el(parent,'section');card.className='repository-edit-panel';
+  el(card,'h3','Review proposed repository change');
+  note(card,review.repo+' · '+review.path+' · base '+review.base.slice(0,12));
+  if(review.published){
+    note(card,'GitHub confirmed commit '+review.published.commit+' on '+review.published.branch+'. '+(review.published.warning||'Draft pull request created.'));
+    const link=el(card,'a','Open change on GitHub');link.href=review.published.url;link.target='_blank';link.rel='noopener noreferrer';
+    return;
+  }
+  note(card,review.check+' · Existing file content preserved; behavioral tests not run.');
+  el(card,'pre',review.patch);
+  const result=el(card,'div');
+  button(card,'Approve and publish draft PR',async()=>{
+    if(busy)throw Error('Finish the current response first.');
+    if(review.published)throw Error('This change has already been published.');
+    if(!confirm('Publish this exact reviewed diff to a new branch in '+review.repo+' and create a draft pull request? Main will not change.'))return;
+    busy=true;
+    try{
+      review.published=await window.alIlmCloud.githubConnection({action:'publish',plan_id:review.plan_id,approve:true});
+      card.replaceChildren();renderPreparedChange(card,review);
+    }catch(err){result.replaceChildren();note(result,err.message+' Send the editing request again if the review expired or the base changed.');}
+    finally{busy=false;}
+  },true);
+  button(card,'Discard review',()=>{card.replaceChildren();note(card,'Review discarded locally. No repository write performed. Send a new editing request to prepare another change.');});
+}
 function repositoryEditPanel(parent,goal,knownRepo=null){
   const card=el(parent,'section');card.className='repository-edit-panel';
   el(card,'h3','Edit repository code');
@@ -907,6 +934,7 @@ function chatAttachments(parent,p){
   refresh();
   return {files,loading:()=>loading,clear:()=>{files.splice(0);refresh();}};
 }
+const pendingRepositoryReviews=new WeakMap();
 let conversationProject;
 function chat() {
   const p = project();
@@ -983,7 +1011,11 @@ function chat() {
       renderBlocks(a, m.blocks,citations);
       interactiveTables(a);
       for(const report of m.dataReports||[])renderDataReport(a,report);
-      if(m.model==='GitHub · code editing'&&window.alIlmCloud?.githubConnection)repositoryEditPanel(a,p.chat[messageIndex-1]?.content||'',m.repository||null);
+      if(m.model==='GitHub · code editing'&&window.alIlmCloud?.githubConnection){
+        const review=pendingRepositoryReviews.get(m);
+        if(review)renderPreparedChange(a,review);
+        else repositoryEditPanel(a,p.chat[messageIndex-1]?.content||'',m.repository||null);
+      }
       else if(m.repository&&window.alIlmCloud?.readRepository)repositoryExplorer(a,m.repository);
       if(m.model==='GitHub connection'&&window.alIlmCloud?.githubConnection)githubConnectPanel(a,githubTarget(p.chat.findLast?.(v=>v.role==='user')?.content||'')||'');
       if (m.toolSources?.length) {
@@ -1235,7 +1267,7 @@ function chat() {
       const cancel = button(bar, '■', () => abort.abort());
       cancel.className='stop-chat';cancel.setAttribute('aria-label','Stop response');cancel.title='Stop response';
       send.hidden=true;
-      let model, discoveredPairs = [], discoveredLinks = [], dataReports=[], repository;
+      let model, discoveredPairs = [], discoveredLinks = [], dataReports=[], repository, preparedReview;
       busy = true;
       status.textContent = 'Waiting for local model…';
       try {
@@ -1271,7 +1303,35 @@ function chat() {
               status.textContent='Reading authorized repository…';
               repository=await window.alIlmCloud.readRepository({action:'inspect',repo:connection.repo});
               if(abort.signal.aborted)throw new DOMException('Stopped','AbortError');
-              modelBlocks=[{type:'paragraph',text:'I have loaded '+repository.repo+' at commit '+repository.commit.slice(0,12)+'. Choose a source file and describe the specific change in the editing panel. I can propose a replacement for a bounded section, review the diff, and publish an approved change as a draft pull request. No changes or behavioral tests have been made yet.'}];
+              const operation=markdownAppendRequest(repository.files,prompt);
+              if(operation){
+                try{
+                  status.textContent='Reading '+operation.path+'…';
+                  const original=await window.alIlmCloud.readRepository({action:'file',repo:repository.repo,commit:repository.commit,path:operation.path});
+                  if(abort.signal.aborted)throw new DOMException('Stopped','AbortError');
+                  let content=operation.literal;
+                  if(content===null){
+                    status.textContent='Drafting requested section…';
+                    const draft=await generateLocal({mode:'Medium',messages:[{role:'user',content:'Write only the body of a short professional Markdown section titled "'+operation.heading+'". No heading, no introduction to the answer, no surrounding fences, no invented claims about completed work. Follow this request: '+prompt.slice(0,1600)}],engine:{generate:async args=>(await chatResponse(args,abort.signal,()=>{})).response}});
+                    content=blockText(draft).trim();
+                    const fence=content.match(/^\x60\x60\x60(?:markdown|md|text)?\r?\n([\s\S]+?)\r?\n\x60\x60\x60$/i);
+                    if(fence)content=fence[1];
+                    const headingLine='## '+operation.heading;
+                    if(content.startsWith(headingLine+'\n'))content=content.slice(headingLine.length).trim();
+                  }
+                  if(abort.signal.aborted)throw new DOMException('Stopped','AbortError');
+                  const revised=appendMarkdownSection(original.text,operation.heading,content);
+                  status.textContent='Preparing exact diff for review…';
+                  preparedReview=await window.alIlmCloud.githubConnection({action:'prepare',repo:repository.repo,path:operation.path,base:repository.commit,revised});
+                  if(abort.signal.aborted)throw new DOMException('Stopped','AbortError');
+                  modelBlocks=[{type:'paragraph',text:'I retrieved '+operation.path+' from '+repository.repo+' at commit '+repository.commit.slice(0,12)+', and prepared the requested section while preserving every existing character. '+(operation.literal!==null?'Used your supplied exact section text.':'The section text is a model-generated draft; review it for accuracy.')+' Review the exact diff below. No GitHub write has been made.'}];
+                }catch(err){
+                  if(abort.signal.aborted||err.name==='AbortError')throw err;
+                  modelBlocks=[{type:'paragraph',text:'I located '+operation.path+', but could not prepare a safe automatic draft: '+err.message+'. No GitHub changes were made. You can review the file manually below.'}];
+                }
+              }else{
+                modelBlocks=[{type:'paragraph',text:'I have loaded '+repository.repo+' at commit '+repository.commit.slice(0,12)+'. This request is not a supported automatic append operation yet. Choose the relevant source file below. No changes or behavioral tests have been made.'}];
+              }
             }
           }
         } else if(tools.kind==='github-connect'){
@@ -1558,6 +1618,7 @@ function chat() {
           },
           { role: 'assistant', model, blocks, ...(personalHits.length && !modelBlocks?{personalMemoryIds:personalHits.map(h=>h.id)}:{}), ...(toolSources.length ? {toolSources} : {}), ...(dataReports.length?{dataReports}:{}), ...(repository?{repository}:{}), ...(discoveredPairs.length ? {paperPairs:discoveredPairs} : {}), ...(discoveredLinks.length ? {websiteLinks:discoveredLinks} : {}) },
         );
+        if(preparedReview)pendingRepositoryReviews.set(p.chat.at(-1),preparedReview);
         if ((tools.artifact || artifactFormat) && (!modelBlocks || tools.kind==='deep' || fileEvidence.length || toolSources.length)) {
           const id=crypto.randomUUID();
           const bibliography=researchBibliography(toolSources);
