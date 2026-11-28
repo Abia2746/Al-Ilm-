@@ -502,3 +502,111 @@ export function applyScopedEdit(source,region,answer){
  if(revised.length>250000)throw Error('The proposed source exceeds the review limit.');
  return revised;
 }
+
+
+// Deep research v2: bounded, public, traceable source investigation.
+export function advancedResearchPlan(prompt){
+ const topic=researchPlan(prompt)[0]||'';
+ if(!topic)return [];
+ return [...new Set([topic,topic+' primary evidence official sources',topic+' limitations conflicting evidence'].map(q=>q.slice(0,300)))];
+}
+export async function searchEuropePMC(query,request=fetch){
+ if(typeof query!=='string'||!query.trim()||query.length>300)throw Error('Invalid research query.');
+ const params=new URLSearchParams({query:query.trim(),format:'json',resultType:'core',pageSize:'6'});
+ const response=await request('https://www.ebi.ac.uk/europepmc/webservices/rest/search?'+params,{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error'});
+ if(!response.ok)throw Error('Europe PMC unavailable.');
+ const results=(await response.json()).resultList?.result;
+ if(!Array.isArray(results))throw Error('Invalid Europe PMC response.');
+ return results.slice(0,6).flatMap(p=>{
+   const title=abstractText(p.title),text=abstractText(p.abstractText);
+   if(!title||!text||!/^[A-Z]{2,5}$/.test(p.source||'')||!/^[A-Za-z0-9._-]{1,80}$/.test(p.id||''))return [];
+   const doi=typeof p.doi==='string'&&/^10\.\d{4,9}\/[^\s?#\\]{1,220}$/i.test(p.doi)?'https://doi.org/'+p.doi.split('/').map(encodeURIComponent).join('/'):'';
+   return [{title,text,url:doi||'https://europepmc.org/article/'+p.source+'/'+p.id,date:String(p.firstPublicationDate||p.pubYear||'').slice(0,40),at:new Date().toISOString()}];
+ });
+}
+export function researchIdentity(source){
+ const url=new URL(source.url);url.hash='';
+ for(const key of [...url.searchParams.keys()])if(/^utm_|^(?:fbclid|gclid)$/i.test(key))url.searchParams.delete(key);
+ if(url.hostname==='doi.org'||url.hostname==='dx.doi.org'){
+   try{return 'doi:'+decodeURIComponent(url.pathname).toLowerCase();}catch{}
+ }
+ return url.href;
+}
+export function researchDiversity(items){
+ const sorted=[...items].sort((a,b)=>Number(!!b.root)-Number(!!a.root)||Number(!!b.fullText)-Number(!!a.fullText)||(b.score||0)-(a.score||0));
+ const seen=new Set(),titles=new Set(),first=[],rest=[];
+ for(const h of sorted){
+   const key=researchIdentity(h),title=String(h.title||'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+   if(seen.has(key)||(title.length>=30&&titles.has(title)))continue;
+   seen.add(key);if(title.length>=30)titles.add(title);
+   const host=new URL(h.url).hostname.replace(/^www\./,'');
+   if(first.some(x=>new URL(x.url).hostname.replace(/^www\./,'')===host))rest.push(h);else first.push(h);
+ }
+ return [...first,...rest];
+}
+export async function investigateResearch({queries,roots=[],search,read,rank,signal,onEvent=()=>{},onStage=()=>{}}){
+ const stop=()=>{if(signal?.aborted)throw new DOMException('Stopped','AbortError');};
+ const hits=new Map(),failures=[],searched=[],readURLs=[],attempted=new Set(),links=[];
+ const put=h=>{
+   if(!h||!validSearchLink(h.url)||typeof h.quote!=='string'||!h.quote.trim())return;
+   const key=researchIdentity(h),old=hits.get(key);
+   if(!old||h.fullText||(!old.fullText&&(h.score||0)>(old.score||0)))hits.set(key,h);
+ };
+ const runQuery=async q=>{
+   stop();onStage('Searching: '+q);
+   try{const brief=await search(q);stop();searched.push(q);let found=0;
+     for(const h of (brief.hits||[]).slice(0,12)){if(validSearchLink(h.url)){put({...h,fullText:false});found++;}}
+     for(const name of brief.failed||[])failures.push(name+' unavailable for '+q);
+     onEvent('Searched: '+q+' · '+found+' returned matches');
+   }catch(err){stop();failures.push('Search failed: '+q);onEvent('Could not search: '+q);}
+ };
+ for(const q of queries.slice(0,3))await runQuery(q);
+ const first=queries[0]||'';
+ if(first&&hits.size<8)await runQuery((first+' review evidence').slice(0,300));
+ const readOne=async (url,root=false)=>{
+   stop();if(!validSearchLink(url)||attempted.has(researchIdentity({url}))||attempted.size>=8)return;
+   attempted.add(researchIdentity({url}));onStage('Reading: '+url);
+   try{
+     const page=await read(url);stop();
+     if(!validSearchLink(page.url)||typeof page.text!=='string'||!page.text.trim())throw Error('No readable page text.');
+     const prior=hits.get(researchIdentity({url}));
+     const found=rank(first,[{title:page.title,url:page.url,text:page.text}])[0];
+     // Prefer a relevant exact excerpt, not a generated summary.
+     const quote=found?.quote&&page.text.includes(found.quote)?found.quote:page.text.slice(0,800);
+     if(researchIdentity({url:page.url})!==researchIdentity({url}))hits.delete(researchIdentity({url}));
+     put({url:page.url,title:page.title,quote,score:Math.max(prior?.score||0,found?.score||0)+2,provider:page.kind==='pdf'?'PDF extract':'Website extract',date:prior?.date||'',fullText:true,truncated:!!page.truncated,root,line:found?.line||1});
+     readURLs.push(page.url);
+     links.push(...rankedWebsiteLinks(first,page.links||[],[page.url],true).filter(x=>x.score>0).slice(0,2));
+     onEvent('Read '+String(page.title||page.url).slice(0,140)+(page.truncated?' · partial text':''));
+   }catch(err){stop();failures.push('Page unavailable: '+url);onEvent('Could not read '+url);}
+ };
+ if(read){
+   for(const url of roots.filter(validSearchLink).slice(0,3))await readOne(url,true);
+   const ranked=researchDiversity([...hits.values()]).filter(h=>!h.fullText);
+   for(const h of ranked.slice(0,Math.max(0,6-attempted.size)))await readOne(h.url);
+   for(const h of links.sort((a,b)=>b.score-a.score).slice(0,4)){if(attempted.size>=8)break;await readOne(h.url);}
+ }
+ stop();
+ const sources=researchDiversity([...hits.values()]).slice(0,12).map((h,i)=>({id:i+1,title:String(h.title||h.url).slice(0,300),url:h.url,quote:h.quote.slice(0,800),provider:String(h.provider||'Search index').slice(0,60),date:String(h.date||'').slice(0,40),fullText:!!h.fullText,truncated:!!h.truncated,...(Number.isSafeInteger(h.line)?{line:h.line}:{})}));
+ return {queries:searched,sources,failures:[...new Set(failures)].slice(0,30),readURLs:[...new Set(readURLs)],attempted:attempted.size,discovered:hits.size};
+}
+
+// Validate attribution mechanically, not semantic entailment. The exact
+// supporting quotation must exist in the retained evidence.
+export function checkedResearchClaim(raw,sources){
+ if(typeof raw!=='string'||raw.length>5000)return null;
+ let obj;
+ try{obj=JSON.parse(raw.trim().replace(/^\x60\x60\x60(?:json)?\s*\n/i,'').replace(/\n\x60\x60\x60$/,''));}catch{return null;}
+ if(!obj||typeof obj.claim!=='string'||!obj.claim.trim()||obj.claim.length>600||!Array.isArray(obj.evidence)||!obj.evidence.length||obj.evidence.length>3)return null;
+ if(/https?:\/\/|\[\d+\]|[<>]/i.test(obj.claim))return null;
+ const refs=[];
+ for(const e of obj.evidence){
+   const source=sources.find(s=>s.id===e?.id);
+   if(!source||typeof e.quote!=='string'||e.quote.length<24||e.quote.length>500||!source.quote.includes(e.quote))return null;
+   refs.push({id:source.id,quote:e.quote});
+ }
+ const numbers=v=>String(v).match(/[-+]?\d+(?:[.,]\d+)?%?/g)||[];
+ const supported=new Set(refs.flatMap(e=>numbers(e.quote)));
+ if(numbers(obj.claim).some(n=>!supported.has(n)))return null;
+ return {claim:obj.claim.trim(),refs};
+}
