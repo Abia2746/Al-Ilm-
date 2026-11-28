@@ -339,3 +339,35 @@ export function githubTarget(text){
  if(!m||['.','..'].includes(m[2]))return null;
  return (m[1]+'/'+m[2]).replace(/\.git$/i,'');
 }
+
+export function repositoryIntent(text){return /\b(?:repo(?:sitory|sitories)?|github|codebase|respitorstory|respository|respit(?:o|a)ry|respitory)\b/i.test(String(text));}
+export function chooseRepositoryFiles(files,question,limit=5){
+ const text=String(question).toLowerCase().replace(/https?:\/\/\S+/g,'');
+ const words=[...new Set(text.match(/[a-z][a-z0-9_-]{2,}/g)||[])].filter(w=>!['the','and','can','you','this','that','inspect','analyse','analyze','review','audit','repository','github','website','codebase','please','fix','what','with','from','check','source','files','repo','ilm'].includes(w));
+ const categories=[
+ ['entry',/(?:^|\/)(?:streamlit_app\.py|app\.py|main\.py|index\.html|index\.[jt]sx?|app\.[jt]sx?|main\.[jt]sx?)$/i,13],
+ ['ui',/(?:^|\/)(?:workspace|frontend|client|chat|ui|components?|pages?|views?)[./_-]/i,12],
+ ['backend',/(?:^|\/)(?:server|backend|api|routes?|cloud_workspace|cloud-bridge)[./_-]/i,11],
+ ['model',/(?:^|\/)(?:device|model|local_model|inference|agent|research|engine)[./_-]/i,10],
+ ['style',/(?:^|\/)(?:style|styles)[./_-]/i,8],
+ ['config',/(?:^|\/)(?:requirements\.txt|package\.json|pyproject\.toml|README\.md)$/i,7],
+ ['test',/(?:^|\/)(?:test[_-]|tests\/)|\.test\.[a-z]+$/i,6]];
+ const ranked=files.filter(f=>f&&typeof f.path==='string'&&f.path.length<=300&&Number.isFinite(f.size)&&f.size>0&&f.size<=100000&&/\.(?:py|mjs|cjs|js|jsx|ts|tsx|html|css|json|toml|md|yaml|yml|txt|go|rs|java|kt|swift|rb|php|vue|svelte)$/i.test(f.path)&&!/(?:^|\/)(?:node_modules|dist|build|vendor|generated|fixtures?|assets)(?:\/|$)|(?:lock\.json|\.min\.js|\.map)$/i.test(f.path)).map(f=>{
+ const p=f.path.toLowerCase(),c=categories.find(c=>c[1].test(p)),exact=words.filter(w=>p.includes(w)).length;
+ return {...f,category:c?.[0]||'source',score:(c?.[2]||3)+exact*15+(text.includes(p)&&p.includes('.')?100:0)-Math.min(3,p.split('/').length-1)};
+ }).sort((a,b)=>b.score-a.score||a.path.localeCompare(b.path));
+ const selected=[],used=new Set();
+ for(const f of ranked.filter(f=>f.score>=25).slice(0,Math.max(1,limit-2))){selected.push(f);used.add(f.category);}
+ for(const f of ranked){if(selected.length>=limit)break;if(!selected.includes(f)&&!used.has(f.category)){selected.push(f);used.add(f.category);}}
+ for(const f of ranked){if(selected.length>=limit)break;if(!selected.includes(f))selected.push(f);}
+ return selected;
+}
+export function repositoryPassage(source,question,max=700){
+ const lines=String(source).split(/\r?\n/);
+ const terms=[...new Set(String(question).toLowerCase().replace(/https?:\/\/\S+/g,'').match(/[a-z][a-z0-9_]{2,}/g)||[])].filter(w=>!['the','and','can','you','this','that','inspect','analyse','analyze','review','audit','repository','github','website','codebase','please','fix','what','with','from','check','source','files','repo','ilm'].includes(w));
+ let best=0,score=-1;
+ for(let i=0;i<lines.length;i++){const value=terms.reduce((n,w)=>n+(lines[i].toLowerCase().includes(w)?4:0),0)+(/^\s*(?:export\s+)?(?:async\s+)?(?:function|def|class|import|from|const|let)\b/.test(lines[i])?1:0);if(value>score){score=value;best=i;}}
+ let start=Math.max(0,best-2),end=start,quote='';
+ while(end<lines.length&&end<start+14){const next=(quote?quote+'\n':'')+lines[end];if(next.length>max){if(!quote){quote=lines[end].slice(0,max);end++;}break;}quote=next;end++;}
+ return {quote:quote||String(source).slice(0,max),line:start+1,lastLine:Math.max(start+1,end),lineCount:lines.length};
+}
