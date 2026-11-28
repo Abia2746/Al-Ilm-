@@ -357,6 +357,32 @@ function blockText(blocks) {
     )
     .join('\n\n');
 }
+// Citation targets come from the actual tool result, never from model-generated URLs.
+function citationView(parent, items) {
+  const sources=new Map();
+  (items||[]).forEach((source,i)=>{
+    if(!source||!validSearchLink(source.url)||typeof source.title!=='string'||typeof source.quote!=='string')return;
+    sources.set(i+1,source);
+  });
+  let lastTrigger;
+  const d=parent.ownerDocument;
+  const dialog=d.createElement('dialog');dialog.className='citation-dialog';
+  const heading=d.createElement('h2'),meta=d.createElement('p'),excerpt=d.createElement('blockquote'),warning=d.createElement('p'),original=d.createElement('a'),close=d.createElement('button');
+  original.textContent='Open original source';original.target='_blank';original.rel='noopener noreferrer';
+  close.type='button';close.textContent='Close';close.onclick=()=>dialog.close();
+  warning.className='citation-warning';warning.textContent='This passage was retrieved from the linked source. A matching citation does not establish that every associated claim is correct.';
+  dialog.append(heading,meta,excerpt,warning,original,close);
+  dialog.addEventListener('close',()=>lastTrigger?.focus());
+  const open=(id,trigger)=>{
+    const source=sources.get(id);if(!source)return;
+    lastTrigger=trigger;heading.textContent='['+id+'] '+source.title;
+    meta.textContent=[source.provider||'Retrieved evidence',source.date,source.page?'Page '+source.page:'',source.line?'Extracted line '+source.line:'',source.truncated?'Partial document':''].filter(Boolean).join(' · ');
+    excerpt.textContent=source.quote;original.href=source.url;
+    if(!dialog.isConnected)parent.append(dialog);
+    if(!dialog.open)dialog.showModal();
+  };
+  return {sources,open};
+}
 let conversationProject;
 function chat() {
   const p = project();
@@ -425,17 +451,18 @@ function chat() {
     a.className = 'message ' + m.role;
     el(a, 'strong', m.role === 'user' ? 'You' : m.model);
     if (m.blocks) {
-      renderBlocks(a, m.blocks);
+      const citations=m.toolSources?.length?citationView(a,m.toolSources):undefined;
+      renderBlocks(a, m.blocks,citations);
       interactiveTables(a);
       if (m.toolSources?.length) {
         const sources = el(a, 'details');
         el(sources, 'summary', 'Retrieved sources (' + m.toolSources.length + ')');
-        for (const source of m.toolSources) {
-          if (!validSearchLink(source.url)) continue;
-          const link = el(sources, 'a', source.title);
-          link.href = source.url; link.target = '_blank'; link.rel = 'noopener noreferrer';
-          if(source.provider) el(sources,'small',source.provider+(source.date?' · '+source.date:''));
-          note(sources, source.quote);
+        for (const [id,source] of citations.sources) {
+          const card=el(sources,'div');card.className='citation-source-card';
+          const inspect=button(card,'['+id+'] '+source.title,()=>citations.open(id,inspect));inspect.classList.add('citation-source-title');
+          if(source.provider)el(card,'small',source.provider+(source.date?' · '+source.date:''));
+          const link=el(card,'a','Open original');link.href=source.url;link.target='_blank';link.rel='noopener noreferrer';
+          note(card,source.quote);
         }
       }
       if(m.websiteLinks?.length){
@@ -663,7 +690,7 @@ function chat() {
           modelBlocks=[{type:'heading',text:'Research scope'},{type:'paragraph',text:prompt},{type:'paragraph',text:'Completed '+report.queries.length+' search queries, read '+report.readURLs.length+' source pages and retained '+report.sources.length+' distinct source URLs. A source URL is not necessarily an independent source.'}];
           if(report.queries.length)modelBlocks.push({type:'heading',text:'Search strategy'},{type:'paragraph',text:report.queries.join('\n')});
           if(toolSources.length){
-            modelBlocks.push({type:'heading',text:'Evidence comparison'},{type:'table',headers:['Source','Evidence type','Date supplied'],rows:toolSources.map(h=>['['+h.id+'] '+h.title,h.fullText?(h.truncated?'Partial page text':'Page extract'):h.provider+' extract',h.date||'Not supplied'])});
+            modelBlocks.push({type:'heading',text:'Evidence comparison'},{type:'table',citations:true,headers:['Source','Evidence type','Date supplied'],rows:toolSources.map(h=>['['+h.id+'] '+h.title,h.fullText?(h.truncated?'Partial page text':'Page extract'):h.provider+' extract',h.date||'Not supplied'])});
             // Compare small batches; the local model cannot handle an entire dossier in one pass.
             const comparisons=[];
             for(let i=0;i<toolSources.length;i+=2){
@@ -678,12 +705,12 @@ function chat() {
                 const comparison=blockText(result);
                 // Reject references to sources not provided to this comparison.
                 const cites=[...comparison.matchAll(/\[(\d+)\]/g)].map(m=>Number(m[1]));
-                if(cites.length&&cites.every(n=>batch.some(h=>h.id===n)))comparisons.push({type:'heading',text:'Sources '+batch.map(h=>'['+h.id+']').join(' and ')},{type:'paragraph',text:comparison.slice(0,1600)});
+                if(cites.length&&cites.every(n=>batch.some(h=>h.id===n)))comparisons.push({type:'heading',citations:true,text:'Sources '+batch.map(h=>'['+h.id+']').join(' and ')},{type:'paragraph',citations:true,text:comparison.slice(0,1600)});
               }catch(err){if(abort.signal.aborted||err.name==='AbortError')throw err;}
             }
             if(comparisons.length)modelBlocks.push({type:'heading',text:'Model-assisted comparison · verify against excerpts'},...comparisons);
             else modelBlocks.push({type:'paragraph',text:'A cited model comparison could not be generated. Use the actual source extracts below.'});
-            modelBlocks.push({type:'heading',text:'Retrieved evidence'},...toolSources.flatMap(h=>[{type:'heading',text:'['+h.id+'] '+h.title},{type:'paragraph',text:h.quote},{type:'paragraph',text:h.url}]));
+            modelBlocks.push({type:'heading',text:'Retrieved evidence'},...toolSources.flatMap(h=>[{type:'heading',citations:true,text:'['+h.id+'] '+h.title},{type:'paragraph',verbatim:true,text:h.quote}]));
           }else modelBlocks.push({type:'paragraph',text:'No readable relevant evidence was retrieved. No conclusion can be supported by this run.'});
           modelBlocks.push({type:'heading',text:'Limitations'},{type:'paragraph',text:'This is a bounded evidence report, not exhaustive research. Search extracts may omit context, and model comparisons are not independently fact-checked.'+(report.failures.length?' Unavailable operations:\n'+report.failures.join('\n'):'')});
         } else if (tools.kind === 'url') {
@@ -719,7 +746,7 @@ function chat() {
           toolSources=pages.filter(page=>validSearchLink(page.url)).slice(0,4).map(page=>({title:page.title.slice(0,300),url:page.url,quote:relevantExcerpt(prompt,page.text,800),provider:page.kind==='pdf'?'PDF text':'Website text',date:''}));
           model='Website reader · extracted evidence';
           modelBlocks=[{type:'paragraph',text:'Read '+(pages.length-followed)+' of '+urls.length+' supplied URLs and '+followed+' related pages. '+(pages.some(p=>p.truncated)?'Some document text was truncated. ':'')+'The following are selected text passages, not verified summaries.'},
-            ...toolSources.flatMap((h,i)=>[{type:'heading',text:'Source '+(i+1)+' · '+h.title},{type:'paragraph',text:h.quote}])];
+            ...toolSources.flatMap((h,i)=>[{type:'heading',citations:true,text:'['+(i+1)+'] '+h.title},{type:'paragraph',verbatim:true,text:h.quote}])];
           if(discoveredPairs.length)modelBlocks.push({type:'heading',text:'Matched AQA paper and mark scheme candidates'},{type:'table',headers:['Subject','Component','Session'],rows:discoveredPairs.map(pair=>[pair.subject,pair.code,pair.session])},{type:'paragraph',text:'Use Import paper pair below to inspect and index a selected pair in your personal question bank. Filename matching is provisional; verify the contents.'});
           const pdfLinks=links.filter(link=>/(?:\.pdf|_pdf)(?:[?#]|$)/i.test(link.url)&&validSearchLink(link.url)).slice(0,15);
           if(pdfLinks.length)modelBlocks.push({type:'heading',text:'Discovered PDF links'},{type:'paragraph',text:pdfLinks.map(link=>(link.title||'PDF')+' — '+link.url).join('\n')});
@@ -752,7 +779,7 @@ function chat() {
           if(abort.signal.aborted)throw new DOMException('Stopped','AbortError');
           toolSources=brief.hits.filter(h=>validSearchLink(h.url)).slice(0,4).map(h=>({title:h.title.slice(0,300),url:h.url,quote:h.quote.slice(0,800),provider:h.provider,date:h.date||''}));
           model='Public research · retrieved evidence';
-          modelBlocks=[{type:'paragraph',text:toolSources.length?'Retrieved '+toolSources.length+' relevant public search results. These are index snippets or source extracts, not full-page verification or an independently verified synthesis.':'No matching public passages were found. Try a shorter, more specific research query.'}, ...toolSources.flatMap((h,i)=>[{type:'heading',text:'Source '+(i+1)+' · '+h.title},{type:'paragraph',text:h.quote}])];
+          modelBlocks=[{type:'paragraph',text:toolSources.length?'Retrieved '+toolSources.length+' relevant public search results. These are index snippets or source extracts, not full-page verification or an independently verified synthesis.':'No matching public passages were found. Try a shorter, more specific research query.'}, ...toolSources.flatMap((h,i)=>[{type:'heading',citations:true,text:'['+(i+1)+'] '+h.title},{type:'paragraph',verbatim:true,text:h.quote}])];
           if(brief.failed.length)modelBlocks.push({type:'paragraph',text:'Unavailable or unconfigured providers: '+brief.failed.join(', ')});
         }
         const blocks = modelBlocks || await generateLocal({
@@ -780,7 +807,8 @@ function chat() {
         );
         if (tools.artifact && (!modelBlocks || tools.kind === 'deep')) {
           const id=crypto.randomUUID();
-          (p.pages ??= []).push({id,title:prompt.slice(0,200),body:blockText(blocks),history:[]});
+          const bibliography=toolSources.length?'\n\nSources\n'+toolSources.map((h,i)=>'['+(i+1)+'] '+h.title+'\n'+h.url).join('\n\n'):'';
+          (p.pages ??= []).push({id,title:prompt.slice(0,200),body:blockText(blocks)+bibliography,history:[]});
           p.pageIndex=p.pages.length-1;
           p.chat.at(-1).artifactId=id;
         }
