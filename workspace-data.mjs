@@ -293,3 +293,21 @@ export function retrievePersonalMemory(memory,query,rank) {
   const preferences=state.items.filter(x=>x.key.startsWith('answer-')).sort((a,b)=>b.updated-a.updated).slice(0,2);
   return [...preferences,...selected].slice(0,3);
 }
+
+export function writingSelection(body,start,end,scope='selection'){
+  if(typeof body!=='string')throw Error('Invalid document.');
+  if(scope==='document'){start=0;end=body.length;}
+  if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||end>body.length||start>=end||!body.slice(start,end).trim())throw Error('Select some text to revise.');
+  if(end-start>900)throw Error('Select up to 900 characters for one AI revision. Longer documents can be revised section by section.');
+  return {start,end,original:body.slice(start,end),base:body};
+}
+export function writingRevision(body,selection,replacement){
+  if(typeof replacement!=='string'||!replacement.trim()||replacement.length>4000)throw Error('Enter a non-empty replacement of up to 4,000 characters.');
+  if(!selection||body!==selection.base||body.slice(selection.start,selection.end)!==selection.original)throw Error('The document changed. Request a fresh revision before applying.');
+  return body.slice(0,selection.start)+replacement+body.slice(selection.end);
+}
+export function snapshotPage(page,reason='Saved version',now=Date.now()){
+  const history=Array.isArray(page.history)?page.history:[];
+  if(history.at(-1)?.body===page.body&&history.at(-1)?.title===page.title)return history.slice(-20);
+  return [...history,{title:page.title,body:page.body,reason,at:now}].slice(-20);
+}
