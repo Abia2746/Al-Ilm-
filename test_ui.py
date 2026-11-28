@@ -63,6 +63,39 @@ class WorkspaceBrowser(unittest.TestCase):
         self.fill("Filter by topic, year, marks or paper code", "1999")
         self.assertEqual(self.page.locator("article").count(), 0)
 
+    def test_filtered_practice_downloads(self):
+        self.click("Past papers")
+        self.fill("Paper code and session", "Practice fixture")
+        self.fill("Year", "2025")
+        self.fill(
+            "Question paper text",
+            "01 Explain memory. [4 marks]\n02 Outline attachment. [2 marks]",
+        )
+        self.fill(
+            "Corresponding mark scheme text",
+            "01 Credit retrieval.\n02 Credit proximity.",
+        )
+        self.click("Index paper")
+        self.page.get_by_label("Filter marks").select_option("4")
+        self.page.get_by_text("1 matching question", exact=True).wait_for()
+        for button, expected, absent in [
+            ("Download practice paper", "Explain memory.", "Credit retrieval."),
+            ("Download self-mark sheet", "Credit retrieval.", "Credit proximity."),
+        ]:
+            with self.page.expect_download() as captured:
+                self.click(button)
+            content = captured.value.path().read_text()
+            self.assertIn(expected, content)
+            self.assertNotIn(absent, content)
+            self.assertIn("Practice fixture · 2025 · Q01", content)
+        self.page.get_by_label("Attempt status").select_option("Unanswered")
+        self.page.get_by_text("Practise and compare").click()
+        self.fill("Your answer", "Retrieval from storage.")
+        self.click("Save answer")
+        self.page.get_by_text("0 matching questions", exact=True).wait_for()
+        self.page.get_by_label("Attempt status").select_option("Answered")
+        self.page.get_by_text("1 matching question", exact=True).wait_for()
+
     def test_worker(self):
         self.click("Data analysis")
         self.fill("CSV with a header row", "score,label\n1,a\n5,b")

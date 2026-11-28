@@ -12,7 +12,15 @@ import {
   completeTask,
 } from './workspace-data.mjs';
 import { generateLocal, modes, renderBlocks, validateResponse } from './engine.mjs';
-import { indexPaper, evidence, review, checkFindings, reviewQueue } from './academic.mjs';
+import {
+  practiceSelection,
+  practiceDocument,
+  indexPaper,
+  evidence,
+  review,
+  checkFindings,
+  reviewQueue,
+} from './academic.mjs';
 
 const $ = (id) => document.getElementById(id),
   panel = $('panel'),
@@ -531,77 +539,113 @@ function papers() {
     },
     true,
   );
-  const filter = input(panel, 'Filter by topic, year, marks or paper code', 'search'),
-    results = el(panel, 'div');
+  const filter = input(panel, 'Filter by topic, year, marks or paper code', 'search');
+  const all = practiceSelection(p.papers);
+  function facet(label, values) {
+    const select = choice(panel, label, ['All', ...new Set(values)]);
+    select.options[0].value = '';
+    select.onchange = list;
+    return select;
+  }
+  const topic = facet('Filter topic', all.map(({ row }) => row.topic).sort());
+  const session = facet(
+    'Filter year',
+    p.papers
+      .map((paper) => paper.year)
+      .sort()
+      .reverse(),
+  );
+  const mark = facet(
+    'Filter marks',
+    all
+      .map(({ row }) => String(row.marks ?? 'Unknown'))
+      .sort((a, b) => a.localeCompare(b, 'en', { numeric: true })),
+  );
+  const attempt = facet('Attempt status', ['Answered', 'Unanswered']);
+  const selected = () =>
+    practiceSelection(p.papers, {
+      search: filter.value,
+      topic: topic.value,
+      year: session.value,
+      marks: mark.value,
+      attempt: attempt.value,
+    });
+  for (const [label, name, answers] of [
+    ['Download practice paper', 'practice-paper.md', false],
+    ['Download self-mark sheet', 'self-mark-sheet.md', true],
+  ]) {
+    button(panel, label, () =>
+      download(name, practiceDocument(selected(), answers), 'text/markdown'),
+    );
+  }
+  const count = el(panel, 'small');
+  count.setAttribute('role', 'status');
+  const results = el(panel, 'div');
   function list() {
     results.replaceChildren();
-    for (const paper of p.papers)
-      for (const row of paper.rows) {
-        if (
-          ![paper.title, paper.year, paper.subject || '', row.topic, row.marks + ' marks']
-            .join(' ')
-            .toLowerCase()
-            .includes(filter.value.toLowerCase())
-        )
-          continue;
-        const a = box(results);
-        el(
-          a,
-          'small',
-          [
-            paper.title,
-            paper.year,
-            'Q' + row.id,
-            ...(row.page ? ['p. ' + row.page] : []),
-            row.marks == null ? 'Marks unknown' : row.marks + ' marks',
-          ].join(' · '),
-        );
-        el(a, 'h2', row.topic);
-        note(a, row.text);
-        const d = el(a, 'details');
-        el(d, 'summary', 'Practise and compare');
-        const draft = input(d, 'Your answer', 'textarea', row.draft || '');
-        button(d, 'Save answer', () => {
-          row.draft = draft.value;
-          save();
-        });
-        const criteria = el(d, 'details');
-        el(criteria, 'summary', 'View matched criteria');
-        if (row.schemePage) el(criteria, 'small', 'Scheme p. ' + row.schemePage);
-        note(criteria, row.scheme || 'No unique matching entry.');
-        if (row.scheme) {
-          button(d, 'Add question to active recall', () => {
-            const source = [paper.title, paper.year, row.id].join(' · ');
-            if (!p.cards.some((c) => c.source === source)) {
-              p.cards.push({ q: row.text, a: row.scheme, source, known: 0, missed: 0 });
-              save();
-            }
-            status.textContent = 'Question saved to active recall.';
-          });
-          const feedback = el(d, 'div');
-          button(d, 'Request criterion-by-criterion feedback', async () => {
-            const hits = row.scheme.split('\n').map((quote, i) => ({
-              title: paper.title + ' · Q' + row.id + ' scheme',
-              line: i + 1,
-              quote,
-            }));
-            await citedAnalysis(
-              'examiner',
-              { question: row.text, answer: needed(draft) },
-              hits,
-              feedback,
-            );
-          });
-        }
-        button(a, 'Correct topic', () => {
-          const v = prompt('Topic', row.topic)?.trim();
-          if (v) {
-            row.topic = v;
+    const questions = selected();
+    count.textContent =
+      questions.length + (questions.length === 1 ? ' matching question' : ' matching questions');
+    for (const { paper, row } of questions) {
+      const a = box(results);
+      el(
+        a,
+        'small',
+        [
+          paper.title,
+          paper.year,
+          'Q' + row.id,
+          ...(row.page ? ['p. ' + row.page] : []),
+          row.marks == null ? 'Marks unknown' : row.marks + ' marks',
+        ].join(' · '),
+      );
+      el(a, 'h2', row.topic);
+      note(a, row.text);
+      const d = el(a, 'details');
+      el(d, 'summary', 'Practise and compare');
+      const draft = input(d, 'Your answer', 'textarea', row.draft || '');
+      button(d, 'Save answer', () => {
+        row.draft = draft.value;
+        save();
+        if (attempt.value) list();
+      });
+      const criteria = el(d, 'details');
+      el(criteria, 'summary', 'View matched criteria');
+      if (row.schemePage) el(criteria, 'small', 'Scheme p. ' + row.schemePage);
+      note(criteria, row.scheme || 'No unique matching entry.');
+      if (row.scheme) {
+        button(d, 'Add question to active recall', () => {
+          const source = [paper.title, paper.year, row.id].join(' · ');
+          if (!p.cards.some((c) => c.source === source)) {
+            p.cards.push({ q: row.text, a: row.scheme, source, known: 0, missed: 0 });
             save();
-            list();
           }
+          status.textContent = 'Question saved to active recall.';
+        });
+        const feedback = el(d, 'div');
+        button(d, 'Request criterion-by-criterion feedback', async () => {
+          const hits = row.scheme.split('\n').map((quote, i) => ({
+            title: paper.title + ' · Q' + row.id + ' scheme',
+            line: i + 1,
+            quote,
+          }));
+          await citedAnalysis(
+            'examiner',
+            { question: row.text, answer: needed(draft) },
+            hits,
+            feedback,
+          );
         });
       }
+      button(a, 'Correct topic', () => {
+        const v = prompt('Topic', row.topic)?.trim();
+        if (v) {
+          row.topic = v;
+          save();
+          list();
+        }
+      });
+    }
   }
   filter.oninput = list;
   list();

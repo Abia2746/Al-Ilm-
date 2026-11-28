@@ -190,3 +190,60 @@ export function reviewQueue(cards, now = Date.now()) {
     .sort((a, b) => b.score - a.score || a.index - b.index)
     .map((r) => r.card);
 }
+
+export function practiceSelection(
+  papers,
+  { search = '', topic = '', year = '', marks = '', attempt = '' } = {},
+) {
+  const words = search.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  return papers.flatMap((paper) =>
+    paper.rows
+      .filter((row) => {
+        if ((topic && row.topic !== topic) || (year && String(paper.year) !== year)) return false;
+        if (marks && String(row.marks ?? 'Unknown') !== marks) return false;
+        if (
+          (attempt === 'Answered' && !row.draft?.trim()) ||
+          (attempt === 'Unanswered' && row.draft?.trim())
+        )
+          return false;
+        const searchable = [
+          paper.title,
+          paper.year,
+          paper.subject,
+          row.topic,
+          row.text,
+          row.marks == null ? 'Marks unknown' : row.marks + ' marks',
+        ]
+          .join(' ')
+          .toLowerCase();
+        return words.every((word) => searchable.includes(word));
+      })
+      .map((row) => ({ paper, row })),
+  );
+}
+
+export function practiceDocument(selection, answers = false) {
+  if (!selection.length) throw Error('Select at least one matching question.');
+  const lines = [answers ? '# Self-mark sheet' : '# Practice paper', ''];
+  selection.forEach(({ paper, row }, i) => {
+    lines.push(
+      '## ' + (i + 1) + '. ' + row.topic,
+      [
+        paper.title,
+        paper.year,
+        'Q' + row.id,
+        row.page && 'Paper p. ' + row.page,
+        row.marks != null && row.marks + ' marks',
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      '',
+    );
+    if (answers) {
+      if (row.schemePage) lines.push('Scheme p. ' + row.schemePage, '');
+      lines.push(row.scheme || 'No unique matching scheme entry.');
+    } else lines.push(row.text);
+    lines.push('');
+  });
+  return lines.join('\n');
+}

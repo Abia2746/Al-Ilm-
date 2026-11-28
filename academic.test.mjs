@@ -245,3 +245,41 @@ test('uses extracted colour only for the matching question stem and option', () 
   assert.equal(indexPaper(q, q.replace('darkest', 'lightest'), {}, keys)[0].scheme, null);
   assert.equal(indexPaper(q, q, {}, [...keys, ...keys])[0].scheme, null);
 });
+
+import { practiceSelection, practiceDocument } from './academic.mjs';
+test('practice packs combine facets, retain origin and separate scheme text from questions', () => {
+  const row = {
+    id: '01',
+    topic: 'Memory',
+    text: 'Explain recall.',
+    scheme: 'Accept retrieval.',
+    page: 2,
+    schemePage: 5,
+    marks: 4,
+  };
+  const papers = [
+    {
+      title: 'Paper A',
+      year: '2025',
+      rows: [row, { ...row, id: '02', marks: 14, draft: 'My response' }],
+    },
+    { title: 'Paper B', year: '2024', rows: [{ ...row, scheme: null }] },
+  ];
+  const rows = practiceSelection(papers, {
+    year: '2025',
+    marks: '4',
+    topic: 'Memory',
+    attempt: 'Unanswered',
+    search: 'recall paper',
+  });
+  assert.equal(rows.length, 1);
+  assert.equal(practiceSelection(papers, { attempt: 'Answered' }).length, 1);
+  assert.match(practiceDocument(rows), /Paper A · 2025 · Q01 · Paper p. 2/);
+  assert.doesNotMatch(practiceDocument(rows), /Accept retrieval/);
+  assert.match(practiceDocument(rows, true), /Scheme p. 5\n\nAccept retrieval/);
+  assert.match(
+    practiceDocument(practiceSelection(papers, { year: '2024' }), true),
+    /No unique matching/,
+  );
+  assert.throws(() => practiceDocument([]));
+});
