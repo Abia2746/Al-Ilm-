@@ -779,3 +779,74 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-seri
 .activity-warning{color:var(--diff-del-ink)}
 .repository-edit-panel>.primary{min-height:44px;padding:.65rem 1rem;border-radius:10px}
 .repository-edit-panel .diff-card pre{max-height:min(360px,45vh)}
+
+/* Screenshot-led chat layout: a real navigation rail, a single compact input
+   row and a reading surface with no competing settings panels. */
+:root{--rail-width:52px;--rail:#f7f7f8;--rail-line:#ededee;--send:#2463d9;--user-bg:#e7eefb;--user-ink:#202124}
+@media(prefers-color-scheme:dark){
+ :root{--paper:#101010;--card:#212121;--soft:#252525;--ink:#eaeaea;--mute:#aaa;--line:#303030;--rail:#050505;--rail-line:#1a1a1a;--send:#2865d1;--user-bg:#183d70;--user-ink:#f2f6ff}
+}
+body,html.embedded-workspace body{padding-inline-start:var(--rail-width)}
+.app-rail{position:fixed;inset-block:0;inset-inline-start:0;z-index:9;width:var(--rail-width);margin:0;padding:8px 3px;display:flex;flex-direction:column;align-items:center;gap:10px;background:var(--rail);border:0;border-inline-end:1px solid var(--rail-line);overflow:hidden}
+.app-rail button{display:grid;place-items:center;flex:none;width:44px;height:44px;padding:0;margin:0;border:0;background:transparent;color:var(--mute);border-radius:12px}
+.app-rail button:hover,.app-rail button:focus-visible{background:var(--soft);color:var(--ink)}
+.app-rail button:first-child{background:var(--card);border-radius:50%}
+.rail-spacer{flex:1}
+.ui-icon{width:21px;height:21px;display:block;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+.appbar,html.embedded-workspace .appbar{min-height:53px;flex:0 0 auto;padding:3px 14px;gap:10px;border:0;background:var(--paper)}
+.appbar b{font-size:.98rem;font-weight:540;letter-spacing:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
+#fresh-chat,#model-open{display:grid;place-items:center;width:42px;height:44px;min-width:42px;padding:0;margin:0;color:var(--mute);border-radius:9px}
+#model-open::after{content:none}
+#model-open .ui-icon{stroke-width:2.8}
+.canvas,html.embedded-workspace .canvas{width:min(100%,840px);padding-inline:clamp(14px,3vw,32px)}
+html.embedded-workspace .chat-thread{padding-top:.65rem;padding-bottom:1.5rem}
+.message.assistant>strong:first-child{display:none}
+.message.assistant{font-size:1rem;line-height:1.67}
+.message.assistant p{line-height:1.67;margin:.6rem 0 .95rem}
+.message.user,html.embedded-workspace .chat-thread>.message.user{background:var(--user-bg);color:var(--user-ink);border-radius:22px;max-width:min(85%,640px)}
+.message.user>p{white-space:pre-wrap}
+.message.assistant table th{background:transparent}
+.reply-actions{gap:0;margin-top:.7rem}
+.reply-actions button{min-width:38px;min-height:40px;padding:9px}
+.reply-actions svg{width:17px;height:17px}
+.composer,html.embedded-workspace .composer{position:relative;display:grid;grid-template-columns:40px minmax(0,1fr) auto;align-items:end;gap:4px;padding:4px 7px 4px 5px;margin:.2rem 0 max(.75rem,env(safe-area-inset-bottom));border:1px solid var(--line);border-radius:27px;background:var(--card);box-shadow:none;max-height:48%;overflow-y:auto}
+.composer>textarea,html.embedded-workspace .composer>textarea{grid-column:2;grid-row:1;align-self:center;width:100%;min-height:42px;max-height:168px;margin:0;padding:10px 2px 8px;line-height:1.45;font-size:16px;border:0;background:transparent}
+.composer>.composer-add{grid-column:1;grid-row:1;display:grid;place-items:center;align-self:end;width:40px;height:44px;min-height:44px;min-width:40px;padding:0;margin:0;border:0;background:transparent;color:var(--ink);border-radius:50%}
+.compose-bar{grid-column:3;grid-row:1;align-self:end;display:flex;align-items:center;justify-content:flex-end;gap:4px;padding:0;margin:0}
+.compose-bar .effort-select{width:auto;max-width:112px;font-size:.84rem;font-weight:450;line-height:1.2;min-height:44px;border:0;background:transparent;color:var(--mute);border-radius:10px;padding:6px 4px;cursor:pointer}
+.compose-bar .composer-voice{display:grid;place-items:center;width:40px;min-width:40px;height:44px;padding:0;color:var(--ink);border-radius:50%}
+.compose-bar .composer-voice .ui-icon{width:19px;height:19px}
+#send-chat,.compose-bar .stop-chat{display:grid;place-items:center;flex:none;width:42px;height:42px;min-width:42px;min-height:42px;margin:0;padding:0;border:0;background:var(--send);color:#fff;border-radius:50%}
+#send-chat .ui-icon{width:23px;height:23px;stroke-width:2}
+.composer>details{grid-column:1/-1;grid-row:2;margin:4px 0;padding:.7rem;max-width:100%;border-radius:16px}
+.chat-disclaimer{flex:none;text-align:center;font-size:.72rem;color:var(--mute);line-height:1.35;margin:.25rem 0 .45rem}
+.jump-latest{flex:none;align-self:center;margin:.1rem auto .3rem}
+#preferences{width:min(92%,420px);max-height:min(72vh,calc(var(--app-height,700px) - 50px));overflow-y:auto;overflow-x:hidden;padding:16px 20px;border-radius:18px}
+#preferences .chat-options{display:block}
+#preferences .chat-options>div{min-width:0;margin:10px 0}
+#preferences select{width:100%;max-width:100%;text-overflow:ellipsis}
+#preferences small{display:block;font-size:.78rem;line-height:1.45;margin:5px 0}
+#preferences .dismiss{outline-offset:-3px}
+#toolbox{width:min(90%,300px);max-height:min(65vh,460px);padding:12px 16px;border-radius:17px}
+#toolbox nav{display:grid;grid-template-columns:1fr;gap:0;margin:0}
+#toolbox nav button{font-size:.88rem;min-height:42px;text-align:left;padding:7px 10px;margin:0}
+@media(max-width:600px){
+ :root{--rail-width:44px}
+ .app-rail{padding-inline:0;gap:5px}
+ .app-rail button{width:40px;height:44px}
+ .appbar{padding-inline:5px;gap:4px}
+ .canvas,html.embedded-workspace .canvas{padding-inline:10px}
+ .composer,html.embedded-workspace .composer{grid-template-columns:34px minmax(0,1fr) auto;padding:4px;gap:2px}
+ .composer>.composer-add{width:34px;min-width:34px}
+ .compose-bar{gap:1px}
+ .compose-bar .effort-select{max-width:76px;font-size:.75rem}
+ .compose-bar .composer-voice{width:32px;min-width:32px}
+ #send-chat,.compose-bar .stop-chat{width:38px;height:38px;min-width:38px;min-height:38px}
+ .message.assistant{font-size:.96rem}
+}
+@media(max-width:390px){
+ .compose-bar .composer-voice{display:none}
+ .compose-bar .effort-select{max-width:65px}
+ .composer,html.embedded-workspace .composer{grid-template-columns:30px minmax(0,1fr) auto}
+ .composer>.composer-add{width:30px;min-width:30px}
+}
