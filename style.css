@@ -641,3 +641,23 @@ body:has(.welcome):not(.using-tool) .welcome {
 .tool-heading{position:sticky;top:52px;z-index:3;background:var(--paper)}
 .live-answer:empty::before{content:'Working…';color:var(--mute)}
 @media(max-width:520px){.canvas{padding-inline:.85rem}.message.user{max-width:92%}}
+
+
+/* iPad / Streamlit: a bounded shell with a real independent scroll region. */
+html.embedded-workspace,html.embedded-workspace body{height:var(--app-height,600px);min-height:0;max-height:var(--app-height,600px);overflow:hidden;margin:0}
+html.embedded-workspace body{display:flex;flex-direction:column}
+html.embedded-workspace .appbar{position:relative;top:auto;flex:0 0 auto}
+html.embedded-workspace .canvas{flex:1 1 auto;min-height:0;min-width:0;display:flex;flex-direction:column;padding-top:0;padding-bottom:0;width:min(100%,820px);overflow:hidden}
+html.embedded-workspace #status{flex:0 0 auto;margin:.25rem 0;overflow-wrap:anywhere}
+html.embedded-workspace #conversation{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+html.embedded-workspace .chat-thread{flex:1 1 0;min-height:0;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;touch-action:pan-y;overscroll-behavior-y:contain;padding:1rem .15rem 1.25rem;scroll-padding-bottom:1rem}
+html.embedded-workspace .chat-thread>.message{flex-shrink:0;min-width:0;max-width:100%}
+html.embedded-workspace .chat-thread>.message.user{max-width:90%}
+html.embedded-workspace .composer{flex:0 0 auto;margin:.35rem 0 max(.5rem,env(safe-area-inset-bottom));max-height:48%;overflow-y:auto;-webkit-overflow-scrolling:touch}
+html.embedded-workspace .composer>textarea{min-height:2.65rem}
+html.embedded-workspace #tool-surface{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;touch-action:pan-y;padding-bottom:1rem}
+html.embedded-workspace .tool-heading{top:0}
+html.embedded-workspace .chat-thread:has(.welcome){justify-content:center}
+html.embedded-workspace body:has(.welcome):not(.using-tool) .welcome{margin:1rem 0}
+html.embedded-workspace .message.assistant h1,html.embedded-workspace .message.assistant h2{font-family:system-ui,sans-serif;letter-spacing:-.025em}
+@media(max-height:430px){html.embedded-workspace .composer{max-height:65%}html.embedded-workspace .chat-thread{padding-top:.35rem}}
