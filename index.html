@@ -3,16 +3,24 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#242426" />
+    <meta name="theme-color" content="#101010" />
     <title>Al-ʿIlm · Workspace</title>
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
+    <nav class="app-rail" aria-label="Main navigation">
+      <button id="history-open" aria-label="Conversation history" aria-haspopup="dialog" title="Conversation history"></button>
+      <button id="rail-projects" aria-label="Projects and conversations" title="Projects and conversations"></button>
+      <button id="rail-work" aria-label="Work" title="Work"></button>
+      <button id="rail-tools" aria-label="All tools" title="All tools"></button>
+      <span class="rail-spacer"></span>
+      <button id="rail-settings" aria-label="Settings" title="Settings"></button>
+      <button id="rail-account" aria-label="Connections" title="Connections"></button>
+    </nav>
     <header class="appbar">
-      <button id="history-open" aria-label="Conversation history" aria-haspopup="dialog">☰</button>
-      <b>Al-ʿIlm</b>
-      <button id="model-open" aria-haspopup="dialog">Model</button>
-      <button id="fresh-chat" aria-label="New chat" title="New chat">New chat</button>
+      <button id="fresh-chat" aria-label="New chat" title="New chat"></button>
+      <b id="conversation-heading">Al-ʿIlm</b>
+      <button id="model-open" aria-label="Advanced chat settings" aria-haspopup="dialog" title="Advanced chat settings"></button>
     </header>
     <dialog id="history" aria-label="Conversation history">
       <button class="dismiss" aria-label="Close history">×</button>
