@@ -1,5 +1,6 @@
 import { projectSkills, validSkill, restoreProjects, personalMemory, preferenceCandidate, memoryAllowed, upsertMemory, retrievePersonalMemory } from './workspace-data.mjs';
 import { markdownParts } from './markdown.mjs';
+import { parseCSV, analyseDataset } from './analysis-worker.mjs';
 import { subjects, topics } from './topics.mjs';
 import { loadDevice, deviceChat, unloadDevice, deviceModel, codingRequest } from './device.mjs';
 import { buildApp, drawProcess } from './builder.mjs';
@@ -415,6 +416,37 @@ function citationView(parent, items) {
   };
   return {sources,open};
 }
+function renderDataReport(parent,report){
+  const section=el(parent,'div');section.className='data-report';
+  el(section,'h3',report.name);
+  note(section,report.rowCount+' data rows · '+report.numericCount+' numeric columns'+(report.sampled?' · chart uses a systematic sample of at most 100 rows':''));
+  if(!report.series.length){note(section,'No consistently numeric columns found.');return;}
+  const select=choice(section,'Numeric series',report.series);
+  const type=choice(section,'Chart type',['Bar','Line','Scatter']);
+  const filter=input(section,'Filter chart labels','search');
+  const graph=el(section,'div');graph.className='dataset-chart';
+  function draw(){
+    graph.replaceChildren();
+    const col=select.selectedIndex;
+    const points=report.points.map((p,i)=>({label:p.label,y:p.values[col],i})).filter(p=>Number.isFinite(p.y)&&p.label.toLowerCase().includes(filter.value.toLowerCase()));
+    if(!points.length){note(graph,'No matching numeric chart points.');return;}
+    const d=graph.ownerDocument, ns='http://www.w3.org/2000/svg';
+    const svg=d.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 640 300');svg.setAttribute('role','img');svg.setAttribute('aria-label',type.value+' chart of '+report.series[col]);graph.append(svg);
+    const shape=(tag,attrs)=>{const n=d.createElementNS(ns,tag);for(const [key,value] of Object.entries(attrs))n.setAttribute(key,String(value));svg.append(n);return n;};
+    const low=Math.min(0,...points.map(p=>p.y)),high=Math.max(0,...points.map(p=>p.y)),span=high-low||1;
+    const y=v=>260-(v-low)/span*225;
+    const x=i=>65+(i+.5)*550/points.length;
+    for(let i=0;i<=4;i++){const value=low+span*i/4;shape('line',{x1:60,y1:y(value),x2:620,y2:y(value),stroke:'currentColor','stroke-opacity':.15});shape('text',{x:55,y:y(value)+4,'text-anchor':'end',fill:'currentColor','font-size':10}).textContent=Number(value.toPrecision(4));}
+    if(type.value==='Line')shape('polyline',{points:points.map((p,i)=>x(i)+','+y(p.y)).join(' '),fill:'none',stroke:'currentColor','stroke-width':2});
+    points.forEach((p,i)=>{
+      const n=type.value==='Bar'?shape('rect',{x:x(i)-Math.min(16,230/points.length),y:Math.min(y(p.y),y(0)),width:Math.min(32,460/points.length),height:Math.max(1,Math.abs(y(p.y)-y(0))),fill:'currentColor',opacity:.75}):shape('circle',{cx:x(i),cy:y(p.y),r:3,fill:'currentColor'});
+      const t=d.createElementNS(ns,'title');t.textContent=p.label+': '+p.y;n.append(t);
+    });
+    const values=el(graph,'details');el(values,'summary','Chart values ('+points.length+')');for(const p of points)note(values,p.label+': '+p.y);
+    el(graph,'small','Chart filter changes displayed points only; the statistics remain calculated over all extracted rows. Line and scatter use row order on the horizontal axis.');
+  }
+  select.onchange=type.onchange=filter.oninput=draw;draw();
+}
 const imageKinds=new Set(['png','jpg','jpeg','webp']);
 const pendingChatFiles=new WeakMap();
 function chatAttachments(parent,p){
@@ -469,7 +501,8 @@ function chatAttachments(parent,p){
             coverage='Pixel measurements and English OCR only; not semantic vision';
             meta={imageFile:file,imageInspection:result};
           }else if(['docx','xlsx','pptx'].includes(kind)){
-            const result=await api('office/read',file,'application/octet-stream',{'X-Office-Format':kind});
+            const result=await api('office/read',file,'application/octet-stream',{'X-Office-Format':kind,...(kind==='xlsx'?{'X-Structured-Data':'yes'}:{})});
+            if(kind==='xlsx')meta={tables:result.tables||[]};
             text=result.text;coverage=kind==='xlsx'?'visible sheet cells and formulas, not recalculated':kind==='pptx'?'slide text and tables, not images':'body text and tables, not images';
           }else{text=await file.text();coverage='plain text';}
           if(typeof text!=='string'||!text.trim())throw Error('No extractable text.');
@@ -556,6 +589,7 @@ function chat() {
       const citations=m.toolSources?.length?citationView(a,m.toolSources):undefined;
       renderBlocks(a, m.blocks,citations);
       interactiveTables(a);
+      for(const report of m.dataReports||[])renderDataReport(a,report);
       if (m.toolSources?.length) {
         const sources = el(a, 'details');
         el(sources, 'summary', 'Retrieved sources (' + m.toolSources.length + ')');
@@ -784,7 +818,7 @@ function chat() {
       progress.classList.add('live-answer');
       progress.setAttribute('aria-live', 'off');
       const cancel = button(composer, 'Stop response', () => abort.abort());
-      let model, discoveredPairs = [], discoveredLinks = [];
+      let model, discoveredPairs = [], discoveredLinks = [], dataReports=[];
       busy = true;
       status.textContent = 'Waiting for local model…';
       try {
@@ -814,6 +848,21 @@ function chat() {
             status.textContent='Analysing document '+item.id+' of '+fileEvidence.length+'…';
             modelBlocks.push({type:'heading',text:item.name+' · '+item.location},{type:'paragraph',verbatim:true,text:item.quote});
             const original=uploads.files[item.id-1];
+            if(['csv','xlsx'].includes(item.kind)){
+              try{
+                const datasets=item.kind==='csv'?[{name:item.name,...parseCSV(original.text)}]:(original.tables||[]).map(t=>({name:item.name+' · '+t.name,headers:t.rows[0],data:t.rows.slice(1),formulas:t.formulas}));
+                if(!datasets.length)throw Error('No structured worksheets available.');
+                for(const dataset of datasets.slice(0,Math.max(0,4-dataReports.length))){
+                  const report={name:dataset.name.slice(0,200),...analyseDataset(dataset.headers,dataset.data)};
+                  dataReports.push(report);
+                  modelBlocks.push({type:'heading',text:'Calculated statistics · '+report.name},{type:'paragraph',text:report.rowCount+' data rows; first row treated as headers. '+(dataset.formulas?dataset.formulas+' formula cells excluded. ':'')+'Missing cells excluded; mixed text/numeric columns omitted. Sample standard deviation uses n−1.'});
+                  if(report.columns.length){const fmt=v=>v===null?'—':String(Number(v.toPrecision(8)));modelBlocks.push({type:'table',headers:['Column','Count','Missing','Min','Max','Mean','Median','SD','Sum'],rows:report.columns.map(c=>[c.name,...[c.count,c.missing,c.min,c.max,c.mean,c.median,c.sd,c.sum].map(fmt)])});}
+                  else modelBlocks.push({type:'paragraph',text:'No consistently numeric columns were found.'});
+                }
+                if(datasets.length>4)modelBlocks.push({type:'paragraph',text:'Only the first four available datasets can be displayed per response.'});
+                if(dataReports.length)continue;
+              }catch(err){modelBlocks.push({type:'paragraph',text:'Structured analysis unavailable: '+err.message+'. Text excerpt shown instead.'});}
+            }
             if(imageKinds.has(item.kind)){
               modelBlocks.push({type:'paragraph',text:'Measured image properties and OCR are not object, diagram or photograph understanding.'});
               if(!window.alIlmCloud && !window.alIlmPortable && original?.imageFile && confirm('Use an installed personal-host vision model to analyse this image?')){
@@ -992,7 +1041,7 @@ function chat() {
             ...(fileEvidence.length ? {fileEvidence} : {}),
             ...(memoryHits.length ? { memoryHits } : {}),
           },
-          { role: 'assistant', model, blocks, ...(personalHits.length && !modelBlocks?{personalMemoryIds:personalHits.map(h=>h.id)}:{}), ...(toolSources.length ? {toolSources} : {}), ...(discoveredPairs.length ? {paperPairs:discoveredPairs} : {}), ...(discoveredLinks.length ? {websiteLinks:discoveredLinks} : {}) },
+          { role: 'assistant', model, blocks, ...(personalHits.length && !modelBlocks?{personalMemoryIds:personalHits.map(h=>h.id)}:{}), ...(toolSources.length ? {toolSources} : {}), ...(dataReports.length?{dataReports}:{}), ...(discoveredPairs.length ? {paperPairs:discoveredPairs} : {}), ...(discoveredLinks.length ? {websiteLinks:discoveredLinks} : {}) },
         );
         if ((tools.artifact || artifactFormat) && (!modelBlocks || tools.kind==='deep' || fileEvidence.length || toolSources.length)) {
           const id=crypto.randomUUID();
