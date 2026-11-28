@@ -68,5 +68,38 @@ class GitHubConnectionTests(unittest.TestCase):
         self.assertNotIn("token",result)
         self.assertEqual(self.session[STATE]["token"],"ghu_mock")
 
+
+    def test_repository_picker_only_lists_authorized_writable_public_repositories(self):
+        def call(path,**kwargs):
+            if path.startswith("/user/installations?"):
+                return {"installations":[{"id":1,"permissions":{"contents":"write","pull_requests":"write"}},{"id":2,"permissions":{"contents":"read","pull_requests":"write"}}]}
+            if path.startswith("/user/installations/1/repositories?"):
+                return {"repositories":[{"full_name":"example/demo","permissions":{"push":True}},{"full_name":"example/private","private":True,"permissions":{"push":True}},{"full_name":"example/readonly","permissions":{"push":False}}]}
+            raise AssertionError(path)
+        result=connection_action(self.session,{"action":"repositories"},call,lambda:100)
+        self.assertEqual(result["repositories"],[{"name":"example/demo","installation":1}])
+
+    def test_browser_authorization_is_one_time_and_session_bound(self):
+        from github_connection import accept_web_callback
+        with patch.dict("os.environ",{"ALILM_GITHUB_APP_CLIENT_SECRET":"mock-only"}):
+            self.session.clear()
+            start=self.action({"action":"start"})
+            self.assertEqual(start["flow"],"web")
+            nonce=self.session[STATE]["web_state"]
+            self.assertIn("code_challenge_method=S256",start["authorization_url"])
+            self.assertFalse(accept_web_callback("x"*43,"fake_code_123",now=lambda:101))
+            self.assertTrue(accept_web_callback(nonce,"fake_code_123",now=lambda:101))
+            self.assertFalse(accept_web_callback(nonce,"second_code_123",now=lambda:102))
+            def exchange(path,**kwargs):
+                if path=="/login/oauth/access_token":
+                    self.assertEqual(kwargs["payload"]["code"],"fake_code_123")
+                    self.assertIn("code_verifier",kwargs["payload"])
+                    return {"access_token":"ghu_mock","expires_in":1000}
+                return {"login":"example"}
+            self.assertRaises(ValueError,connection_action,{},{"action":"poll"},exchange,lambda:106)
+            result=connection_action(self.session,{"action":"poll"},exchange,lambda:106)
+            self.assertTrue(result["connected"])
+            self.assertNotIn("token",result)
+
 if __name__=="__main__":
     unittest.main()
