@@ -422,10 +422,52 @@ function citationView(parent, items) {
   };
   return {sources,open};
 }
-function sourceEditor(parent,path,initial='',provenance='Local draft'){
+function githubConnectPanel(parent,suggested=''){
+  const card=el(parent,'details');card.className='github-connection';card.open=true;
+  el(card,'summary','Connect GitHub');
+  note(card,'Authorize this session on GitHub, choose a repository you can write to, and approve each reviewed change. Only public repositories are supported in this release. Never paste a password or token into chat.');
+  const output=el(card,'div');
+  const repo=input(card,'Repository (owner/name)','text',suggested);
+  repo.maxLength=140;
+  async function call(payload){
+    if(!window.alIlmCloud?.githubConnection)throw Error('GitHub account connections require the Streamlit edition.');
+    if(busy)throw Error('Finish the current response first.');
+    busy=true;
+    try{return await window.alIlmCloud.githubConnection(payload);}finally{busy=false;}
+  }
+  function display(state){
+    output.replaceChildren();
+    if(state.configured===false){note(output,'GitHub App registration is not configured on this deployment. Ask the operator to configure ALILM_GITHUB_APP_CLIENT_ID.');return;}
+    if(state.connected){
+      note(output,'Connected as '+state.login+(state.repo?' · selected '+state.repo:' · choose a repository below'));
+      if(state.repo)repo.value=state.repo;
+    }else note(output,state.message||'Not connected.');
+  }
+  button(card,'Check connection',async()=>display(await call({action:'status'})));
+  button(card,'Connect GitHub',async()=>{
+    const state=await call({action:'start'});
+    output.replaceChildren();
+    note(output,'Enter this short-lived device code on GitHub:');
+    el(output,'strong',state.user_code);
+    const link=el(output,'a','Open official GitHub authorisation');link.href='https://github.com/login/device';link.target='_blank';link.rel='noopener noreferrer';
+    note(output,'Only approve if the app name and permissions match what you expect. Do not share this code.');
+    button(output,'I have authorised · check connection',async()=>{
+      const result=await call({action:'poll'});
+      if(result.pending){note(output,result.message);return;}
+      display(result);
+    });
+  },true);
+  button(card,'Select repository',async()=>{
+    const target=needed(repo).trim();
+    if(!confirm('Allow reviewed changes to '+target+' during this session? GitHub must independently grant access.'))return;
+    display(await call({action:'select',repo:target}));
+  });
+  button(card,'Disconnect',async()=>display(await call({action:'disconnect'})));
+}
+function sourceEditor(parent,path,initial='',provenance='Local draft',repository=null){
   const editor=el(parent,'details');editor.open=true;editor.className='source-editor';
   el(editor,'summary','Edit or generate source');
-  note(editor,provenance+' · No repository writes; supported test runs require explicit approval.');
+  note(editor,provenance+' · Drafts are local. Publishing requires a connected account and approval of the exact diff.');
   const name=input(editor,'Relative filename','text',path);name.maxLength=240;
   const body=input(editor,'Source code','textarea',initial);body.rows=14;body.maxLength=100000;
   const task=input(editor,'Requested code change','textarea');task.maxLength=600;
@@ -499,6 +541,34 @@ function sourceEditor(parent,path,initial='',provenance='Local draft'){
     const filename=needed(name).split('/').at(-1);
     download(filename,body.value,'text/plain');
   });
+  if(repository && window.alIlmCloud?.githubConnection && initial){
+    button(editor,'Prepare GitHub change',async()=>{
+      if(busy)throw Error('Finish the current response first.');
+      if(name.value!==path)throw Error('Keep the original filename for this change.');
+      const revised=body.value;
+      if(!confirm('Prepare a reviewable change to '+repository.repo+'/'+path+'? The server will verify the pinned file. No GitHub write yet.'))return;
+      busy=true;
+      try{
+        const plan=await window.alIlmCloud.githubConnection({action:'prepare',repo:repository.repo,path,base:repository.commit,revised});
+        results.replaceChildren();
+        note(results,plan.repo+' · '+plan.path+' · base '+plan.base.slice(0,12));
+        note(results,plan.check+' · No behavioral tests confirmed.');
+        el(results,'pre',plan.patch);
+        button(results,'Approve and publish draft PR',async()=>{
+          if(busy)throw Error('Finish the current response first.');
+          if(body.value!==revised||name.value!==path)throw Error('The draft changed. Prepare a new review.');
+          if(!confirm('Publish this exact reviewed change to '+plan.repo+' on a new review branch and open a draft pull request? Main will not be changed.'))return;
+          busy=true;
+          try{
+            const result=await window.alIlmCloud.githubConnection({action:'publish',plan_id:plan.plan_id,approve:true});
+            results.replaceChildren();
+            note(results,'GitHub confirmed commit '+result.commit+' on '+result.branch+'. '+(result.warning||'Draft pull request created. Review before merging.'));
+            const link=el(results,'a','Open change on GitHub');link.href=result.url;link.target='_blank';link.rel='noopener noreferrer';
+          }finally{busy=false;}
+        },true);
+      }finally{busy=false;}
+    },true);
+  }
   if(window.alIlmCloud?.reviewSource&&initial){
     button(editor,'Review unified patch',async()=>{
       if(busy)throw Error('Finish the current response first.');
@@ -517,6 +587,7 @@ function repositoryExplorer(parent,repo){
   const card=el(parent,'details');card.className='repository-explorer';
   el(card,'summary','Explore '+repo.repo+' · '+repo.branch);
   note(card,'Commit '+repo.commit.slice(0,12)+(repo.truncated?' · listing limited to 300 files':''));
+  githubConnectPanel(card,repo.repo);
   const root=el(card,'a','Open pinned repository on GitHub');root.href='https://github.com/'+repo.repo+'/tree/'+repo.commit;root.target='_blank';root.rel='noopener noreferrer';
   const search=input(card,'Filter paths','search'), list=el(card,'div');
   function draw(){
@@ -535,7 +606,7 @@ function repositoryExplorer(parent,repo){
           const pre=el(preview,'pre',source.text.slice(0,20000));
           if(source.text.length>20000)note(preview,'Preview limited to 20,000 characters.');
           button(preview,'Download source',()=>download(file.path.split('/').at(-1),source.text,'text/plain'));
-          sourceEditor(preview,file.path,source.text,'Pinned GitHub source at '+repo.commit.slice(0,12));
+          sourceEditor(preview,file.path,source.text,'Pinned GitHub source at '+repo.commit.slice(0,12),repo);
           const question=input(preview,'Question about this file','text');
           button(preview,'Analyse selected source',async()=>{
             if(busy)throw Error('Finish the current response first.');
@@ -732,6 +803,7 @@ function chat() {
       interactiveTables(a);
       for(const report of m.dataReports||[])renderDataReport(a,report);
       if(m.repository&&window.alIlmCloud?.readRepository)repositoryExplorer(a,m.repository);
+      if(m.model==='GitHub connection'&&window.alIlmCloud?.githubConnection)githubConnectPanel(a,githubTarget(p.chat.findLast?.(v=>v.role==='user')?.content||'')||'');
       if (m.toolSources?.length) {
         const sources = el(a, 'details');
         el(sources, 'summary', 'Retrieved sources (' + m.toolSources.length + ')');
@@ -930,6 +1002,7 @@ function chat() {
         else if(named)tools={kind:'github',repo:'Abia2746/Al-Ilm-'};
         else if(tools.kind==='chat'&&!tools.research)tools={kind:'github-missing'};
       }
+      if(/^(?:please\s+)?(?:connect(?:\s+(?:my\s+)?github)?|link(?:\s+my)?\s+github|authori[sz]e(?:\s+my)?\s+github)(?:\s+(?:account|repository|repo))?(?:\s+https:\/\/github\.com\/[^\s]+)?[.!? ]*$/i.test(prompt))tools={kind:'github-connect'};
       if(uploads.files.length&&(tools.kind!=='chat'||tools.research)){
         if(!confirm('This message also requests another tool. Analyse your attached documents locally instead? For web research or other actions, send a separate request without the attachments.'))throw Error('No action taken. Your documents are still attached.');
         tools={kind:'chat',research:false,attachment:true,artifact:false};
@@ -986,7 +1059,7 @@ function chat() {
         let modelBlocks, toolSources = [];
         if (tools.kind==='chat' && !tools.research && !fileEvidence.length && !excerpt && /^(?:can|could)\s+(?:u|you)\s+(?:actually\s+)?(?:code|program|write code|help (?:me )?(?:with|to) code)[?!. ]*$/i.test(prompt)) {
           model='Al-ʿIlm';
-          modelBlocks=[{type:'paragraph',text:'Yes. I can help you write, explain and debug code, including Python, JavaScript, HTML and CSS.'},{type:'paragraph',text:'I can also inspect public GitHub repositories, propose source edits and downloadable patches, and run supported Python function tests. Full repository execution and publishing require the configured personal host.'},{type:'paragraph',text:'Tell me what you want to build, paste your code, or share a public GitHub repository URL.'}];
+          modelBlocks=[{type:'paragraph',text:'Yes. I can help you write, explain and debug code, including Python, JavaScript, HTML and CSS.'},{type:'paragraph',text:'I can also inspect public GitHub repositories, propose source edits and downloadable patches, and run supported Python function tests. Full repository execution requires the personal host. With a configured GitHub App connection, reviewed file changes can be published from Streamlit as draft pull requests.'},{type:'paragraph',text:'Tell me what you want to build, paste your code, or share a public GitHub repository URL.'}];
         } else if (tools.kind === 'memory') {
           model='Memory controls';
           if(/^\s*(?:please\s+)?remember\b/i.test(prompt)){
@@ -1001,6 +1074,9 @@ function chat() {
             if(!p.notes.includes(tools.value))p.notes.push(tools.value);
             modelBlocks=[{type:'paragraph',text:'Saved to this project’s notes. Manage it in Notebook.'}];
           }
+        } else if(tools.kind==='github-connect'){
+          model='GitHub connection';
+          modelBlocks=[{type:'paragraph',text:'Use the Connect GitHub panel below to authorise access on GitHub. Then select an authorised repository. I can prepare a reviewed file change and publish a new branch after your approval. Saying connect does not itself grant account permissions.'}];
         } else if(tools.kind==='github-missing'){
           model='Repository assistant';
           modelBlocks=[{type:'paragraph',text:'Share the public GitHub repository URL once. I can then select relevant source files automatically, read them at a pinned commit and use that evidence to investigate your question.'}];
@@ -1073,7 +1149,7 @@ function chat() {
               }catch(err){if(abort.signal.aborted||err.name==='AbortError')throw err;modelBlocks.push({type:'paragraph',text:'Live-site retrieval unavailable: '+err.message});}
             }else modelBlocks.push({type:'paragraph',text:'Live-site retrieval not approved.'});
           }else modelBlocks.push({type:'paragraph',text:'The live website was not checked. Source-code inspection alone cannot establish what is currently deployed or how Safari behaves.'});
-          modelBlocks.push({type:'paragraph',text:'Scope: bounded source investigation, not a complete repository audit. No code was executed, patched or published. Use the explorer to review proposed changes to individual files; files larger than 100 kB remain audit-only.'});
+          modelBlocks.push({type:'paragraph',text:'Scope: bounded source investigation, not a complete repository audit. No code was executed, patched or published in this investigation. Use the explorer to propose changes and connect GitHub to publish reviewed patches; files larger than 100 kB remain audit-only.'});
         } else if (tools.kind === 'unsupported') {
           model = 'Tool router';
           modelBlocks = [{type:'paragraph',text:'This request needs repository access or a code execution sandbox, which is not connected to chat yet. I can still explain or draft code without executing it.'}];
@@ -2707,6 +2783,7 @@ function readingPane() {
 }
 function settings() {
   const p = project();
+  if(window.alIlmCloud?.githubConnection)githubConnectPanel(panel);
   const mem=box(panel);
   el(mem,'h2','Personal memory');
   el(mem,'small','Stored in this browser, not synced to an account. Keep sensitive information out. Turning memory off prevents retrieval and saving; deleting entries does not delete original conversations. Existing chat history is separate.');
