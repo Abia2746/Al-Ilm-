@@ -1227,10 +1227,10 @@ function chat() {
   const mode = choice(budget, 'Reasoning budget', modes);
   try{mode.value=modes.includes(sessionStorage.getItem('alilm.effort'))?sessionStorage.getItem('alilm.effort'):'Auto';}catch{mode.value='Auto';}
   mode.setAttribute('aria-label','Reasoning effort');mode.title='Reasoning effort';mode.className='effort-select';
-  budget.querySelector('label').textContent='Reasoning effort';
+  budget.querySelector('label').remove();
   bar.append(mode);
   const voiceButton=button(bar,'Voice tools',()=>show('Voice'));voiceButton.className='composer-voice';voiceButton.setAttribute('aria-label','Voice tools');voiceButton.title='Voice tools';setIcon(voiceButton,['M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0z','M5 10v1a7 7 0 0 0 14 0v-1','M12 18v4','M9 22h6']);
-  el(budget, 'small', 'Auto chooses response effort from your request. High and Extra High ask the local model to review its first answer. Reviews are not independent fact checks.');
+  el(budget, 'small', 'Choose reasoning effort directly in the message composer. Higher effort asks the local model to review its answer; it is not an independent fact check.');
   const memory = choice(context, 'Project notes', [
     'Exclude notes',
     'Include notes with this message',
@@ -1828,7 +1828,7 @@ function chat() {
   setIcon(send,['M12 19V5','M5 12l7-7 7 7']);
   send.id = 'send-chat';
   send.disabled = busy;
-  const disclaimer=el(panel,'p','Al-ʿIlm can make mistakes. Check important information.');disclaimer.className='chat-disclaimer';
+  const disclaimer=el(panel,'p','Al-ʿIlm can make mistakes. Check important information.');disclaimer.className='chat-disclaimer';panel.insertBefore(disclaimer,composer);
   q.onkeydown = (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
