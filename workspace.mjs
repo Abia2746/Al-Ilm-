@@ -1,7 +1,7 @@
 import {buildApp} from './builder.mjs';
 import {searchWikipedia} from './research.mjs';
 import {readingSession,inertDocument} from './computer.mjs';
-import {fresh,storageKey as key,loadWorkspace,calendarEvent} from './workspace-data.mjs';
+import {fresh,storageKey as key,loadWorkspace,calendarEvent,completeTask} from './workspace-data.mjs';
 import {generateLocal,modes,renderBlocks} from './engine.mjs';
 import {indexPaper,evidence,review,checkFindings} from './academic.mjs';
 
@@ -58,7 +58,21 @@ function readAloud(text){
 function blockText(blocks){return blocks.map(b=>b.text||[b.question,b.answer].filter(Boolean).join('\n')||[b.headers,...b.rows].map(r=>r.join(' | ')).join('\n')).join('\n\n')}
 function chat(){
   const p=project();
-  for(const m of p.chat){const a=box();el(a,'strong',m.role==='user'?'You':m.model);if(m.blocks){renderBlocks(a,m.blocks);button(a,'Read aloud',()=>readAloud(blockText(m.blocks)))}else note(a,m.content)}
+  const sessions=el(panel,'details');el(sessions,'summary',p.chatTitle||'Current conversation');
+  const threadName=input(sessions,'Conversation title','text',p.chatTitle||'');
+  button(sessions,'Rename conversation',()=>{p.chatTitle=needed(threadName);save();show(active)});
+  button(sessions,'New conversation',()=>{
+    if(busy)throw Error('Finish or stop the current response first.');
+    if(p.chat.length)(p.threads??=[]).push({title:p.chatTitle||p.chat[0].content.slice(0,60),chat:p.chat});
+    p.chat=[];p.chatTitle='';save();show(active);
+  });
+  for(const thread of p.threads||[])button(sessions,thread.title,()=>{
+    if(busy)throw Error('Finish or stop the current response first.');
+    p.threads=p.threads.filter(t=>t!==thread);
+    if(p.chat.length)p.threads.push({title:p.chatTitle||p.chat[0].content.slice(0,60),chat:p.chat});
+    p.chat=thread.chat;p.chatTitle=thread.title;save();show(active);
+  });
+  for(const m of p.chat){const a=box();el(a,'strong',m.role==='user'?'You':m.model);if(m.blocks){renderBlocks(a,m.blocks);button(a,'Read aloud',()=>readAloud(blockText(m.blocks)));button(a,'Copy response',()=>navigator.clipboard.writeText(blockText(m.blocks)))}else note(a,m.content)}
   const q=input(panel,'Message'),mode=choice(panel,'Reasoning budget',modes);
   const memory=choice(panel,'Project notes',['Exclude notes','Include notes with this message']);
   const send=button(panel,'Send to local model',async()=>{
@@ -87,8 +101,13 @@ function study(){
   const p=project(),q=input(panel,'Question'),a=input(panel,'Reference answer');
   button(panel,'Create card',()=>{p.cards.push({q:needed(q),a:needed(a),known:0,missed:0});save();show(active)},true);
   const due=p.cards.filter(c=>!c.due||c.due<=Date.now());el(panel,'p',due.length+' due · '+p.cards.length+' cards');
-  for(const c of due){const b=box();el(b,'h2',c.q);input(b,'Explain in your own words');const d=el(b,'details');el(d,'summary','Compare with reference');note(d,c.a);
-    for(const [label,ok] of [['Recalled',true],['Review again',false]])button(d,label,()=>{Object.assign(c,review(c,ok));save();show(active)})}
+  for(const c of due){const b=box();el(b,'h2',c.q);if(c.source)el(b,'small',c.source);const explanation=input(b,'Explain in your own words','textarea',c.explanation||'');const d=el(b,'details');el(d,'summary','Compare with reference');note(d,c.a);
+    const coaching=el(d,'div');button(d,'Review my explanation',async()=>{
+      const response=needed(explanation);c.explanation=response;save();
+      await citedAnalysis('research',{query:'Give formative feedback on the explanation and one improvement using the reference. Question: '+c.q+' Explanation: '+response},
+        [{title:'Reference answer',line:1,quote:c.a}],coaching);
+    });
+    for(const [label,ok] of [['Recalled',true],['Review again',false]])button(d,label,()=>{Object.assign(c,review(c,ok),{explanation:explanation.value});save();show(active)})}
   if(p.cards.length){const d=el(panel,'details');el(d,'summary','Manage cards');p.cards.forEach(c=>{const b=box(d);note(b,c.q);button(b,'Delete card',()=>{p.cards.splice(p.cards.indexOf(c),1);save();show(active)})})}
 }
 function importer(parent,target){
@@ -99,29 +118,39 @@ function importer(parent,target){
   f.onchange=async()=>{try{const file=f.files[0];if(!file)return;if(file.size>8000000)throw Error('Choose a file under 8 MB.');
     if(/\.pdf$/i.test(file.name)){
       const out=await api('pdf',file,'application/pdf',{'X-First-Page':first.value,'X-Read-Scan':method.selectedIndex?'yes':'no'});
-      target.value=out.text;status.textContent='Imported pages '+out.first+'–'+out.last+' of '+out.pages+(out.ocr?' with OCR. Check recognised text before indexing.':'.');
-    }else target.value=await file.text();
+      target.value=out.text;target.dataset.firstPage=String(out.first);status.textContent='Imported pages '+out.first+'–'+out.last+' of '+out.pages+(out.ocr?' with OCR. Check recognised text before indexing.':'.');
+    }else {target.value=await file.text();delete target.dataset.firstPage}
   }catch(err){status.textContent=err.message}};
 }
 async function citedAnalysis(kind,request,hits,target){
   const out=await api(kind,JSON.stringify({request:{...request,passages:hits.map((h,i)=>({source:i+1,text:h.quote}))}}),'application/json');
   const findings=checkFindings(out.response,hits);target.replaceChildren();el(target,'small','Draft interpretation · '+out.model);
-  for(const f of findings){const b=box(target);note(b,f.claim);el(b,'blockquote',f.quote);el(b,'small',f.title+' · line '+f.line)}
+  for(const f of findings){const b=box(target);note(b,f.claim);el(b,'blockquote',f.quote);el(b,'small',f.title+' · line '+f.line);if(f.url){const a=el(b,'a','Open source revision');a.href=f.url;a.target='_blank';a.rel='noreferrer'}}
 }
 function papers(){
   const p=project(),title=input(panel,'Paper code and session','text'),year=input(panel,'Year','number'),q=input(panel,'Question paper text');importer(panel,q);
   const s=input(panel,'Corresponding mark scheme text');importer(panel,s);
   button(panel,'Index paper',()=>{
     const name=needed(title),y=needed(year);if(!/^\d{4}$/.test(y))throw Error('Enter a four-digit year.');
-    p.papers.push({title:name,year:y,rows:indexPaper(needed(q),s.value)});save();show(active);
+    const rows=indexPaper(needed(q),s.value);
+    for(const row of rows){
+      row.page=q.dataset.firstPage?row.page+Number(q.dataset.firstPage)-1:null;
+      row.schemePage=s.dataset.firstPage&&row.schemePage?row.schemePage+Number(s.dataset.firstPage)-1:null;
+    }
+    p.papers.push({title:name,year:y,rows});save();show(active);
   },true);
   const filter=input(panel,'Filter by topic, year, marks or paper code','search'),results=el(panel,'div');
   function list(){results.replaceChildren();for(const paper of p.papers)for(const row of paper.rows){
     if(![paper.title,paper.year,row.topic,row.marks+' marks'].join(' ').toLowerCase().includes(filter.value.toLowerCase()))continue;
-    const a=box(results);el(a,'small',[paper.title,paper.year,'Q'+row.id,row.marks==null?'Marks unknown':row.marks+' marks'].join(' · '));el(a,'h2',row.topic);
+    const a=box(results);el(a,'small',[paper.title,paper.year,'Q'+row.id,...(row.page?['p. '+row.page]:[]),row.marks==null?'Marks unknown':row.marks+' marks'].join(' · '));el(a,'h2',row.topic);
     note(a,row.text);const d=el(a,'details');el(d,'summary','Practise and compare');const draft=input(d,'Your answer','textarea',row.draft||'');
-    button(d,'Save answer',()=>{row.draft=draft.value;save()});const criteria=el(d,'details');el(criteria,'summary','View matched criteria');note(criteria,row.scheme||'No unique matching entry.');
+    button(d,'Save answer',()=>{row.draft=draft.value;save()});const criteria=el(d,'details');el(criteria,'summary','View matched criteria');if(row.schemePage)el(criteria,'small','Scheme p. '+row.schemePage);note(criteria,row.scheme||'No unique matching entry.');
     if(row.scheme){
+      button(d,'Add question to active recall',()=>{
+        const source=[paper.title,paper.year,row.id].join(' · ');
+        if(!p.cards.some(c=>c.source===source)){p.cards.push({q:row.text,a:row.scheme,source,known:0,missed:0});save()}
+        status.textContent='Question saved to active recall.';
+      });
       const feedback=el(d,'div');button(d,'Request criterion-by-criterion feedback',async()=>{
         const hits=row.scheme.split('\n').map((quote,i)=>({title:paper.title+' · Q'+row.id+' scheme',line:i+1,quote}));
         await citedAnalysis('examiner',{question:row.text,answer:needed(draft)},hits,feedback)
@@ -135,7 +164,7 @@ function research(){
   button(panel,'Save source',()=>{p.sources.push({title:needed(t),text:needed(s)});save();show(active)},true);
   const q=input(panel,'Search source passages','search'),out=el(panel,'div');
   button(panel,'Find evidence',()=>{out.replaceChildren();const hits=evidence(needed(q),p.sources);if(!hits.length)note(out,'No matching passage.');
-    for(const h of hits){const b=box(out);note(b,h.quote);el(b,'small',h.title+' · line '+h.line)}});
+    for(const h of hits){const b=box(out);note(b,h.quote);el(b,'small',h.title+' · line '+h.line);if(h.url){const a=el(b,'a','Open source revision');a.href=h.url;a.target='_blank';a.rel='noreferrer'}}});
   button(panel,'Synthesise cited findings',async()=>{const query=needed(q),hits=evidence(query,p.sources);
     if(!hits.length)throw Error('No matching passages to cite.');await citedAnalysis('research',{query},hits,out)});
   const online=el(panel,'details');el(online,'summary','Find public sources');el(online,'small','Search sends the terms you enter below to English Wikipedia. Pick individual extracts to save.');
@@ -149,11 +178,12 @@ function research(){
 }
 function tasks(){
   const p=project(),label=input(panel,'Task','text'),when=input(panel,'Due','datetime-local');
+  const repeat=choice(panel,'Repeat',['Once','Daily','Weekly']);
   button(panel,'Schedule',()=>{const name=needed(label),time=new Date(needed(when)).getTime();if(!Number.isFinite(time))throw Error('Enter a valid date.');
-    p.tasks.push({name,time,done:false,id:crypto.randomUUID()});save();show(active)},true);
+    p.tasks.push({name,time,repeat:repeat.value,done:false,id:crypto.randomUUID()});save();show(active)},true);
   el(panel,'small','Due reminders appear while the workspace is open. Export to your calendar for device reminders.');
-  for(const t of [...p.tasks].sort((a,b)=>a.time-b.time)){const b=box();el(b,'strong',t.name);note(b,(t.done?'Completed · ':'')+new Date(t.time).toLocaleString());
-    button(b,t.done?'Reopen':'Complete',()=>{t.done=!t.done;delete t.alerted;save();show(active)});
+  for(const t of [...p.tasks].sort((a,b)=>a.time-b.time)){const b=box();el(b,'strong',t.name);note(b,(t.done?'Completed · ':'')+new Date(t.time).toLocaleString()+(t.repeat&&t.repeat!=='Once'?' · '+t.repeat:''));
+    button(b,t.done?'Reopen':'Complete',()=>{Object.assign(t,completeTask(t));save();show(active)});
     button(b,'Export calendar event',()=>download('al-ilm-task.ics',calendarEvent(t),'text/calendar'));
   }
   const section=box();el(section,'h2','Scheduled study assistant');
@@ -272,6 +302,10 @@ function coding(){
     display.replaceChildren();const target=needed(file);
     const out=await api('code/propose',JSON.stringify({file:target,task:needed(task)}),'application/json');
     el(display,'h2','Review patch');el(display,'pre',out.patch);
+    button(display,'Test in local container',async()=>{
+      const test=await api('code/test',JSON.stringify({patch:out.patch}),'application/json');
+      el(display,'strong',test.passed?'Test suite passed':'Test suite failed');el(display,'pre',test.output);
+    });
     button(display,'Download patch',()=>download('proposed.patch',out.patch,'text/plain'));
     button(display,'Publish reviewed draft PR',async()=>{
       if(!confirm('Send this patch to Abia2746/Al-Ilm- on GitHub and open a draft pull request?'))return;

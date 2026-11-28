@@ -163,8 +163,12 @@ class Handler(BaseHTTPRequestHandler):
                     not isinstance(m,dict) or m.get('role') not in ('user','assistant') or
                     not isinstance(m.get('content'),str) or len(m['content'])>20000 for m in turns):
                     raise ValueError('Invalid visual conversation')
-                result=visual_chat(base64.b64decode(payload['image'],validate=True),
-                                   [{'role':m['role'],'content':m['content']} for m in turns], models(),ollama)
+                image=base64.b64decode(payload['image'],validate=True)
+                if os.getenv('ALILM_VISION_DIR'):
+                    from media import local_vision
+                    result=local_vision(image,turns,os.environ['ALILM_VISION_DIR'])
+                else:
+                    result=visual_chat(image,[{'role':m['role'],'content':m['content']} for m in turns],models(),ollama)
             elif self.path in ('/api/research','/api/examiner'):
                 payload=json.loads(data)
                 request=payload['request']
@@ -206,13 +210,16 @@ class Handler(BaseHTTPRequestHandler):
                     queue.remove(payload['ticket']);result={}
                 else:
                     result=queue.lookup(payload['ticket'])
-            elif self.path in ('/api/code/propose','/api/code/publish'):
+            elif self.path in ('/api/code/propose','/api/code/publish','/api/code/test'):
                 from coding import propose
                 from publish_patch import publish
                 root=os.getenv('ALILM_CHECKOUT')
                 if not root:raise ValueError('Choose a checkout on the host with ALILM_CHECKOUT.')
                 payload=json.loads(data)
-                if self.path.endswith('/propose'):
+                if self.path.endswith('/test'):
+                    from code_tests import sandbox_tests
+                    result=sandbox_tests(root,payload['patch'])
+                elif self.path.endswith('/propose'):
                     if not isinstance(payload.get('task'),str) or not payload['task'].strip():raise ValueError('Describe the change.')
                     result={'patch':propose(root,payload['file'],payload['task'])}
                 else:

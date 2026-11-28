@@ -25,5 +25,15 @@ export function calendarEvent(task,now=Date.now()){
   const escape=s=>s.replace(/\\/g,'\\\\').replace(/\r\n|\r|\n/g,'\\n').replace(/[,;]/g,c=>'\\'+c);
   return ['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Al-Ilm//Workspace//EN','BEGIN:VEVENT',
     'UID:'+task.id+'@al-ilm.local','DTSTAMP:'+stamp(now),'DTSTART:'+stamp(task.time),'SUMMARY:'+escape(task.name),
-    'BEGIN:VALARM','TRIGGER:PT0M','ACTION:DISPLAY','DESCRIPTION:Task due','END:VALARM','END:VEVENT','END:VCALENDAR'].join('\r\n')+'\r\n';
+    ...(['Daily','Weekly'].includes(task.repeat)?['RRULE:FREQ='+task.repeat.toUpperCase()]:[]),'BEGIN:VALARM','TRIGGER:PT0M','ACTION:DISPLAY','DESCRIPTION:Task due','END:VALARM','END:VEVENT','END:VCALENDAR'].join('\r\n')+'\r\n';
+}
+
+export function completeTask(task,now=Date.now()){
+  if(!task.done && ['Daily','Weekly'].includes(task.repeat)){
+    const date=new Date(task.time),step=task.repeat==='Weekly'?7:1;
+    // Preserve local time of day across daylight-saving changes.
+    do{date.setDate(date.getDate()+step)}while(date.getTime()<=now);
+    return {...task,time:date.getTime(),done:false,alerted:false};
+  }
+  return {...task,done:!task.done,alerted:false};
 }

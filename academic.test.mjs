@@ -88,3 +88,18 @@ test('app spec accepts known components and rejects unrecognised executable shap
  const s={title:'Revision',sections:[{kind:'recall',title:'Memory',items:[{label:'Q',detail:'A'}]}]};
  assert.deepEqual(validateApp(s),s);s.sections[0].kind='script';assert.throws(()=>validateApp(s));
 });
+test('page boundary keeps paper and scheme locations distinct',()=>{
+ const q=indexPaper('01 Explain memory. [4 marks]\f02 Evaluate negligence. [6 marks]','02 Duty.\f01 Retrieval.');
+ assert.deepEqual(q.map(r=>[r.page,r.schemePage]),[[1,2],[2,1]]);
+});
+test('Markdown table parser retains literal cell contents',()=>{
+ assert.deepEqual(markdownParts('| Topic | Marks |\n|---|---:|\n| Memory | 4 |'),
+ [{tag:'table',headers:['Topic','Marks'],rows:[['Memory','4']]}]);
+});
+import {completeTask} from './workspace-data.mjs';
+test('recurring tasks advance to the next due day without duplicating missed occurrences',()=>{
+ const d=new Date(2026,10,1,16).getTime(),now=new Date(2026,10,4,18).getTime();
+ const t=completeTask({id:'a',name:'Review',time:d,repeat:'Daily',alerted:true},now);
+ assert.equal(t.time,new Date(2026,10,5,16).getTime());assert.equal(t.alerted,false);assert.equal(t.done,false);
+ assert.match(calendarEvent(t),/RRULE:FREQ=DAILY/);assert.equal(completeTask({done:false}).done,true);
+});

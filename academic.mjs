@@ -1,14 +1,15 @@
 // Question identifiers retain leading zeros and separate subparts.
 export function sections(text) {
   const entries = [];
-  let current;
+  let current,page=1;
   // AQA boxed digits often emerge from a PDF text layer as "0 1 . 2".
-  const normalized=text.replace(/\r/g,'').replace(/^([ \t]*)(\d)[ \t]+(\d)(?=[ \t.])/gm,'$1$2$3')
+  const normalized=text.replace(/\r/g,'').replace(/\f/g,'\n\f\n').replace(/^([ \t]*)(\d)[ \t]+(\d)(?=[ \t.])/gm,'$1$2$3')
     .replace(/^([ \t]*(?:Q(?:uestion)?[ \t]+)?(?:0\d|\d{1,2}\s*\.\s*\d{1,2}))[ \t]*\n(?=[A-Za-z])/gmi,'$1 ');
   for (const line of normalized.split('\n')) {
+    if(line==='\f'){page++;continue}
     const match = line.match(/^\s*(?:Question\s+|Q\s*)?(\d{1,2}(?:\s*\.\s*\d{1,2}|\s*\([a-z]\))?)(?:[.)](?=\s)|\s*[:–-])?\s+(.+?)\s*$/i);
     if (match && !/^marks?\b/i.test(match[2])) {
-      current = {id:match[1].replace(/\s/g,''), text:match[2]};
+      current = {page,id:match[1].replace(/\s/g,''), text:match[2]};
       entries.push(current);
     } else if (current && line.trim()) {
       current.text += '\n' + line.trim();
@@ -56,6 +57,7 @@ export function indexPaper(paper, scheme, taxonomy=topics) {
     const k=key(q.id), hits=answers.get(k)||[];
     const mark=q.text.match(/[[(]\s*(\d{1,2})\s*marks?\s*[\])]/i);
     return {...q,topic:classify(q.text,taxonomy),marks:mark?Number(mark[1]):null,
+      schemePage:counts.get(k).length===1 && hits.length===1?hits[0].page:null,
       scheme:counts.get(k).length===1 && hits.length===1?hits[0].text:null};
   });
 }
@@ -63,7 +65,7 @@ export function indexPaper(paper, scheme, taxonomy=topics) {
 export function evidence(query, sources) {
   const words=[...new Set(query.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)||[])];
   return sources.flatMap(source=>source.text.split(/\r?\n/).map((quote,i)=>({
-    title:source.title, line:i+1, quote, score:words.filter(w=>quote.toLowerCase().includes(w)).length
+    title:source.title,...(source.url?{url:source.url}:{}), line:i+1, quote, score:words.filter(w=>quote.toLowerCase().includes(w)).length
   }))).filter(hit=>hit.score).sort((a,b)=>b.score-a.score).slice(0,8);
 }
 
@@ -81,6 +83,6 @@ export function checkFindings(raw,hits){
     if(!Number.isInteger(item.source)||!hit||typeof item.claim!=='string'||!item.claim.trim()||
       typeof item.quote!=='string'||!item.quote.trim()||!hit.quote.includes(item.quote))
       throw Error('A finding had an invalid source or quotation. Synthesis withheld.');
-    return {claim:item.claim,title:hit.title,line:hit.line,quote:item.quote};
+    return {claim:item.claim,title:hit.title,line:hit.line,quote:item.quote,...(hit.url?{url:hit.url}:{})};
   });
 }

@@ -56,3 +56,15 @@ class PublishPatch(unittest.TestCase):
             calls.clear()
             with self.assertRaises(subprocess.CalledProcessError):publish(d,'app.mjs',patch.replace('x=2','x=('),api)
             self.assertEqual(len(calls),1)
+
+class CodeTestWorkspace(unittest.TestCase):
+    def test_isolated_snapshot_excludes_untracked_files(self):
+        from code_tests import prepared_tree
+        with tempfile.TemporaryDirectory() as root,tempfile.TemporaryDirectory() as dest:
+            git(root,'init','-q');git(root,'remote','add','origin','git@github.com:Abia2746/Al-Ilm-.git')
+            (Path(root)/'chat.mjs').write_text('export const x=1;\n')
+            (Path(root)/'.env').write_text('private')
+            git(root,'add','chat.mjs');git(root,'-c','user.name=Test','-c','user.email=test@example.invalid','commit','-qm','base')
+            patch='--- a/chat.mjs\n+++ b/chat.mjs\n@@ -1 +1 @@\n-export const x=1;\n+export const x=2;\n'
+            prepared_tree(root,patch,Path(dest))
+            self.assertFalse((Path(dest)/'.env').exists());self.assertIn('x=2',(Path(dest)/'chat.mjs').read_text())
