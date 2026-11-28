@@ -112,7 +112,8 @@ def dispatch(req):
     elif route == "office/read":
         from office import extract_file
 
-        out = {"text": extract_file(headers["X-Office-Format"], data)}
+        extracted = extract_file(headers["X-Office-Format"], data, headers.get("X-Structured-Data") == "yes")
+        out = extracted if isinstance(extracted, dict) else {"text": extracted}
     else:
         from office import export_file, MIMES
 
