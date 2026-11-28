@@ -249,7 +249,9 @@ async function chatResponse(args, signal, onDelta) {
       { role: 'system', content: 'You are Al-Ilm, a helpful AI assistant. You can write, explain and debug code as text. Provide useful code when asked. Be accurate and concise. Use Markdown when helpful. Do not claim to have browsed, executed code or edited files unless a real tool did so.' },
       ...args.messages,
     ];
-    const out = await deviceChat(messages, mode, signal, onDelta);
+    const out = await deviceChat(messages, mode, signal, onDelta, (stage) => {
+      status.textContent = 'Responding · ' + mode + ' effort · ' + stage;
+    });
     return { ...out, model: out.model + ' · ' + mode };
   }
   const res = await hostFetch('/api/chat', {
@@ -467,7 +469,7 @@ function chat() {
     context = el(options, 'div');
   const mode = choice(budget, 'Reasoning budget', modes);
   mode.value = 'Auto';
-  el(budget, 'small', 'Auto chooses response effort from your request. Available model quality depends on your device.');
+  el(budget, 'small', 'Auto chooses response effort from your request. High and Extra High ask the local model to review its first answer. Reviews are not independent fact checks.');
   const memory = choice(context, 'Project notes', [
     'Exclude notes',
     'Include notes with this message',
