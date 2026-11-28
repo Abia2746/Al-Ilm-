@@ -55,6 +55,7 @@ import {
   visualText,
   flashcardQuizRequest,
   studyRoute,
+  normalizeChatInput,
   validStudyState,
   studyStart,
   studyPrompt,
@@ -382,7 +383,7 @@ async function chatResponse(args, signal, onDelta) {
   if (deviceModel()) {
     status.textContent = 'Responding · ' + mode + ' effort';
     const messages = [
-      { role: 'system', content: 'You are Al-Ilm, a helpful AI assistant. You can write, explain and debug code as text. Provide useful code when asked. Answer the actual request directly, not with a plan unless asked. Adapt depth to the learner and task. Use clear headings, lists, examples, tables or concise summaries when they materially help. Be accurate and concise. Use Markdown when helpful. Do not claim to have browsed, executed code or edited files unless a real tool did so.' },
+      { role: 'system', content: 'You are Al-Ilm, a helpful AI assistant. You can write, explain and debug code as text. Provide useful code when asked. Answer the latest request directly, not with a plan unless asked. If the user changes topic, follow their new request. For example, if asked to summarise, give the summary now; if asked to explain, explain with an example rather than asking the learner to guess. Adapt depth to the task. Use clear headings, lists, examples, tables or concise summaries when they materially help. Be accurate and concise. Use Markdown when helpful. Do not claim to have browsed, executed code or edited files unless a real tool did so.' },
       ...args.messages,
     ];
     const out = await deviceChat(messages, mode, signal, onDelta, (stage) => {
@@ -1070,10 +1071,15 @@ function chat() {
       if(m.activity?.length)activityView(a,m.activity);
       renderBlocks(a, m.blocks,citations);
       interactiveTables(a);
-      if(messageIndex===p.chat.length-1&&validStudyState(m.studyState)&&m.studyState.active&&m.studyState.topic&&(!m.studyState.requiresReference||m.studyState.reference)){
+      if(messageIndex===p.chat.length-1&&validStudyState(m.studyState)){
         const actions=el(a,'div');actions.className='study-actions';
-        button(actions,'Record answer',()=>voiceButton.click());
-        for(const label of ['Hint','Next question','Summarise this','Generate questions','End study session'])button(actions,label,()=>{if(busy||!q.isConnected)return;if(q.value.trim()){status.textContent='Send or clear your current draft first.';return;}q.value=label;q.dispatchEvent(new Event('input'));send.click();});
+        if(m.studyState.active){
+          button(actions,'Normal chat',()=>{if(busy)return;m.studyState={...m.studyState,active:false};save();show('Chat');});
+          if(m.studyState.topic&&(!m.studyState.requiresReference||m.studyState.reference)&&!/%(?:20|0A|0D)/i.test(m.studyState.topic)){
+            button(actions,'Record answer',()=>voiceButton.click());
+            for(const label of ['Hint','Explain that','Next question','Summarise this','Generate questions'])button(actions,label,()=>{if(busy||!q.isConnected)return;if(q.value.trim()){status.textContent='Send or clear your current draft first.';return;}q.value=label;q.dispatchEvent(new Event('input'));send.click();});
+          }
+        }else if(!/%(?:20|0A|0D)/i.test(m.studyState.topic))button(actions,'Resume study',()=>{if(busy||!q.isConnected)return;if(q.value.trim()){status.textContent='Send or clear your current draft first.';return;}q.value='Resume study';q.dispatchEvent(new Event('input'));send.click();});
       }
       for(const report of m.dataReports||[])renderDataReport(a,report);
       if(['GitHub · code editing','GitHub · connection required','GitHub · edit attempt'].includes(m.model)&&window.alIlmCloud?.githubConnection){
@@ -1226,13 +1232,23 @@ function chat() {
   }
   const q = input(composer, 'Message');
   q.placeholder = 'Ask Al-ʿIlm…';
-  q.value = p.draft || '';
+  q.value = normalizeChatInput(p.draft || '');
+  if(q.value!==p.draft){p.draft=q.value;save();}
   const resizeComposer=()=>{q.style.height='auto';q.style.height=Math.min(168,Math.max(46,q.scrollHeight))+'px';};
   q.oninput = () => {
     p.draft = q.value;
     resizeComposer();
     save();
   };
+  q.addEventListener('paste',event=>{
+    const pasted=event.clipboardData?.getData('text/plain');
+    if(!pasted)return;
+    const decoded=normalizeChatInput(pasted);
+    if(decoded===pasted)return;
+    event.preventDefault();
+    q.setRangeText(decoded,q.selectionStart,q.selectionEnd,'end');
+    q.dispatchEvent(new Event('input'));
+  });
   requestAnimationFrame(()=>{if(q.isConnected)resizeComposer();});
   const bar = el(composer, 'div');
   bar.className = 'compose-bar';
@@ -1330,7 +1346,9 @@ function chat() {
       if (busy) return;
       if(recognition){dictationNote.textContent='Stop recording and review your transcript before sending.';return;}
       if(uploads.loading())throw Error('Wait for the attachments to finish loading.');
-      const prompt = q.value.trim() || (uploads.files.length?'Analyse the attached files and images.':needed(q));
+      const prompt = normalizeChatInput(q.value).trim() || (uploads.files.length?'Analyse the attached files and images.':needed(q));
+      p.draft=prompt;
+      save();
       let tools = selectChatTools(prompt, Boolean(attachment.value.trim()||uploads.files.length));
       const priorRepo=[...p.chat].reverse().find(m=>m.repository)?.repository;
       let editGoal=prompt;
@@ -1361,14 +1379,19 @@ function chat() {
       const pastedReference = attachment.value.trim();
       if (pastedReference.length > 200000) throw Error('Select a document excerpt up to 200,000 characters.');
       const excerpt = pastedReference ? relevantExcerpt(prompt, pastedReference, 1600) : '';
-      const previousStudy=validStudyState(previousAssistant?.studyState)?previousAssistant.studyState:null;
-      const studyAction=tools.kind==='chat'&&!tools.research&&!tools.artifact?(studyRoute(prompt,previousStudy)):null;
+      let previousStudy=validStudyState(previousAssistant?.studyState)?previousAssistant.studyState:null;
+      if(previousStudy&&(/%(?:20|0A|0D)/gi.test(previousStudy.topic))){
+        const recovered=previousUser?.role==='user'?studyRoute(normalizeChatInput(previousUser.content),null):null;
+        previousStudy=recovered?.action==='start'?studyStart(recovered.topic,previousStudy.reference,previousStudy.label,recovered).state:null;
+      }
+      if(!previousStudy&&/^(?:resume|continue)\s+(?:my\s+|the\s+)?(?:study|tutoring|feynman)(?:\s+session)?[.!? ]*$/i.test(prompt))previousStudy=[...p.chat].reverse().find(m=>validStudyState(m.studyState)&&!/%(?:20|0A|0D)/i.test(m.studyState.topic))?.studyState||null;
       const priorStudySource=[...p.chat].reverse().find(m=>m.role==='user'&&(m.excerpt||m.fileEvidence?.length));
       const referenceFile=(fileEvidence.length?fileEvidence:priorStudySource?.fileEvidence||[]).find(h=>h.matched&&h.quote?.trim())||(fileEvidence.length?fileEvidence:priorStudySource?.fileEvidence||[]).find(h=>h.quote?.trim());
       const currentReference=excerpt||referenceFile?.quote||priorStudySource?.excerpt||'';
       const inlineSheet=prompt.match(/(?:^|\n)(?:Master sheet|Reference material|Study notes):[ \t]*\n([\s\S]+)/i)?.[1]?.trim()||'';
       const studyFile=uploads.files.find(f=>typeof f.text==='string'&&f.text.trim()&&!['png','jpg','jpeg','webp'].includes(f.kind));
       const firstStudyReference=(inlineSheet||pastedReference||studyFile?.text||'').slice(0,900);
+      const studyAction=tools.kind==='chat'&&!tools.research&&!tools.artifact?studyRoute(prompt,previousStudy,Boolean(firstStudyReference.trim())):null;
       const referenceLabel=excerpt?'Pasted reference · selected passage':referenceFile?referenceFile.name+' · '+referenceFile.location+' · selected passage':priorStudySource?.excerpt?'Earlier pasted reference · selected passage':'';
       let settings = [
         p.assistant,
@@ -1415,7 +1438,7 @@ function chat() {
         let modelBlocks, toolSources = [];
         const visual=tools.kind==='chat'&&!tools.research&&!tools.artifact&&!fileEvidence.length&&!excerpt?(visualRequest(prompt)||flashcardQuizRequest(prompt,p.cards)):null;
         if(visual){model='Al-ʿIlm · visual tools';modelBlocks=visual;}
-        else if(studyAction&&(studyAction.action==='start'||previousStudy?.active||currentReference)){
+        else if(studyAction&&(studyAction.action==='start'||previousStudy||currentReference)){
           model='Al-ʿIlm · adaptive study';
           const action=studyAction.action;
           let outcome;
@@ -1430,10 +1453,19 @@ function chat() {
             const label=firstStudyReference?(inlineSheet||pastedReference?'Pasted master sheet · opening excerpt':studyFile.name+' · opening excerpt'):referenceLabel;
             const resolvedTopic=/^(?:this|it|the notes|the material|my notes)$/i.test(topic)?'':topic;
             outcome=studyStart(resolvedTopic,useReference?selected:'',useReference?label:'',opts);
+            if(outcome.state.topic&&(!outcome.state.requiresReference||outcome.state.reference)){
+              status.textContent='Study · preparing a topic-specific question…';
+              try{
+                const initial=await generateLocal({mode:'Medium',messages:[{role:'user',content:studyPrompt('first',outcome.state,'')}],engine:{generate:async args=>(await chatResponse({...args,purpose:'study'},abort.signal,()=>{})).response}});
+                if(abort.signal.aborted)throw new DOMException('Stopped','AbortError');
+                outcome=studyResult(blockText(initial),'first',outcome.state,'')||outcome;
+              }catch(err){if(abort.signal.aborted||err.name==='AbortError')throw err;}
+            }
           }else{
-            const state=previousStudy?.active?previousStudy:studyStart('',currentReference,referenceLabel).state;
-            if(action==='end')outcome=studyFallback(action,state,prompt);
-            else if(!state.topic)outcome=studyStart('',state.reference,state.label);
+            const state=previousStudy||studyStart('',currentReference,referenceLabel).state;
+            if(action==='end'||action==='resume')outcome=studyFallback(action,state,prompt);
+            else if(state.requiresReference&&!state.reference)outcome=studyStart(state.topic,'',state.label,state);
+            else if(!state.topic)outcome=studyStart('',state.reference,state.label,state);
             else{
               status.textContent='Study · preparing '+(action==='answer'?'feedback':action)+'…';
               try{
