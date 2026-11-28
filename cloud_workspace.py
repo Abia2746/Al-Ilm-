@@ -72,6 +72,12 @@ def prepare_runtime(dest):
 
 def dispatch(req):
     route = req["path"]
+    if route == "code/review":
+        from source_change import prepare_source_change
+        payload = req.get("body")
+        if not isinstance(payload, str) or len(payload) > 1300000:
+            raise ValueError("Invalid source change request.")
+        return {"json": prepare_source_change(json.loads(payload))}
     if route == "github/read":
         from repository_reader import read_repository
         payload = req.get("body")
