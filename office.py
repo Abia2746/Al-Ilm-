@@ -6,6 +6,7 @@ import re
 from textwrap import wrap
 
 MIMES = {
+    "pdf": "application/pdf",
     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -24,10 +25,33 @@ def export_file(kind, title, body):
     if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", body + title):
         raise ValueError("The document contains unsupported control characters.")
     try:
+        if kind == "pdf":
+            return export_pdf(title, body)
         if kind == "docx":
             from docx import Document
 
+            from docx.shared import Inches, Pt, RGBColor
+            from docx.oxml import OxmlElement
+            from docx.oxml.ns import qn
+
             out = Document()
+            section = out.sections[0]
+            section.top_margin = section.bottom_margin = Inches(.8)
+            section.left_margin = section.right_margin = Inches(.85)
+            normal = out.styles["Normal"]
+            normal.font.name = "Calibri"
+            normal.font.size = Pt(11)
+            normal.paragraph_format.space_after = Pt(7)
+            for name, size in [("Title", 28), ("Heading 1", 18), ("Heading 2", 14), ("Heading 3", 12)]:
+                style = out.styles[name]
+                style.font.size = Pt(size)
+                style.font.color.rgb = RGBColor.from_string("203D47")
+            footer = section.footer.paragraphs[0]
+            footer.text = "Al-Ilm  |  "
+            field = OxmlElement("w:fldSimple")
+            field.set(qn("w:instr"), "PAGE")
+            footer._p.append(field)
+            out.core_properties.title = title
             out.add_heading(title, 0)
             for line in body.splitlines():
                 heading = re.match(r"^(#{1,3}) (.+)", line)
@@ -101,6 +125,18 @@ def export_file(kind, title, body):
                     else:
                         cell.value = value
                         cell.data_type = "s"
+            from openpyxl.styles import Font, PatternFill, Alignment
+            from openpyxl.utils import get_column_letter
+            if width is None:
+                raise ValueError("Supply a non-empty CSV table.")
+            for cell in sheet[1]:
+                cell.font = Font(bold=True, color="FFFFFF")
+                cell.fill = PatternFill("solid", fgColor="203D47")
+                cell.alignment = Alignment(vertical="center", wrap_text=True)
+            sheet.row_dimensions[1].height = 30
+            for col in range(1, width + 1):
+                sample = [str(sheet.cell(row, col).value or "") for row in range(1, min(sheet.max_row, 100) + 1)]
+                sheet.column_dimensions[get_column_letter(col)].width = min(48, max(12, max(map(len, sample)) + 3))
             sheet.freeze_panes = "A2"
             sheet.auto_filter.ref = sheet.dimensions
             out.properties.title = title
@@ -120,7 +156,7 @@ def extract_file(kind, data):
     from zipfile import ZipFile, BadZipFile
     from lxml.etree import XMLSyntaxError
 
-    if kind not in MIMES:
+    if kind not in ("docx", "pptx", "xlsx"):
         raise ValueError("Unsupported Office file.")
     source = io.BytesIO(data)
     try:
@@ -215,3 +251,56 @@ def extract_file(kind, data):
         raise ValueError(
             "The selected file is not a readable Office document of that type."
         ) from exc
+
+
+def export_pdf(title, body):
+    """Produce a paginated text report without evaluating HTML or remote resources."""
+    from pathlib import Path
+    from xml.sax.saxutils import escape
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+
+    regular = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
+    bold = regular.with_name("DejaVuSans-Bold.ttf")
+    font, heavy = "Helvetica", "Helvetica-Bold"
+    if regular.is_file() and bold.is_file():
+        pdfmetrics.registerFont(TTFont("AlIlmText", str(regular)))
+        pdfmetrics.registerFont(TTFont("AlIlmBold", str(bold)))
+        font, heavy = "AlIlmText", "AlIlmBold"
+    import unicodedata
+    if any(unicodedata.bidirectional(c) in ("R", "AL", "AN") for c in title + body):
+        raise ValueError("This PDF exporter does not support right-to-left layout. Export an editable Word document instead.")
+    palette = colors.HexColor("#203D47")
+    styles = {
+        "title": ParagraphStyle("Title", fontName=heavy, fontSize=25, leading=31, textColor=palette, spaceAfter=20),
+        "heading": ParagraphStyle("Heading", fontName=heavy, fontSize=15, leading=20, textColor=palette, spaceBefore=12, spaceAfter=6, keepWithNext=True),
+        "body": ParagraphStyle("Body", fontName=font, fontSize=10.5, leading=15, spaceAfter=6, splitLongWords=True),
+    }
+    stream = io.BytesIO()
+    doc = SimpleDocTemplate(stream, pagesize=A4, leftMargin=55, rightMargin=55, topMargin=52, bottomMargin=52, title=title, author="Al-Ilm")
+    story = [Paragraph(escape(title), styles["title"])]
+    for line in body.splitlines():
+        heading = re.match(r"^#{1,3} (.+)", line)
+        if heading:
+            story.append(Paragraph(escape(heading[1]), styles["heading"]))
+        elif line.strip():
+            story.append(Paragraph(escape(line), styles["body"]))
+        else:
+            story.append(Spacer(1, 4))
+
+    def footer(canvas, document):
+        canvas.saveState()
+        canvas.setStrokeColor(colors.HexColor("#D4DDE0"))
+        canvas.line(55, 39, A4[0] - 55, 39)
+        canvas.setFont(font, 8)
+        canvas.setFillColor(palette)
+        canvas.drawString(55, 26, "Al-Ilm")
+        canvas.drawRightString(A4[0] - 55, 26, str(document.page))
+        canvas.restoreState()
+
+    doc.build(story, onFirstPage=footer, onLaterPages=footer)
+    return stream.getvalue()
