@@ -41,7 +41,10 @@ def public_target(value, resolver=socket.getaddrinfo):
                       getattr(ip, "ipv4_mapped", None) or getattr(ip, "is_site_local", False) for ip in ips):
         raise ValueError("Private or special network addresses are blocked.")
     path = urlunsplit(("", "", p.path or "/", p.query, ""))
-    return host, str(ips[0]), path
+    ipv4 = [ip for ip in ips if ip.version == 4]
+    if not ipv4:
+        raise ValueError("Website has no supported public IPv4 address.")
+    return host, str(ipv4[0]), path
 
 class PinnedHTTPS(http.client.HTTPSConnection):
     def __init__(self, host, ip, timeout):
@@ -55,13 +58,17 @@ class PinnedHTTPS(http.client.HTTPSConnection):
             raw.close()
             raise
 
-def fetch_public(url, limit, deadline):
+def fetch_public(url, limit, deadline, allowed_host=None, allowed_path=None):
     # Every redirect is independently resolved and the connection pins the checked address.
     for _ in range(4):
         left = deadline - time.monotonic()
         if left <= 0:
             raise ValueError("Website read timed out.")
         host, ip, path = public_target(url)
+        if allowed_host and host != allowed_host:
+            raise ValueError("Cross-host redirect blocked. Open the destination directly.")
+        if allowed_path and not allowed_path(url):
+            raise ValueError("Website robots rules disallow this read.")
         conn = PinnedHTTPS(host, ip, min(left, 8))
         try:
             conn.request("GET", path, headers={"User-Agent": AGENT, "Accept-Encoding": "identity",
@@ -151,7 +158,7 @@ def read_website(payload):
     if not isinstance(payload, dict):
         raise ValueError("Invalid website request.")
     url = payload.get("url")
-    public_target(url)
+    original_host, _, _ = public_target(url)
     if not SLOT.acquire(blocking=False):
         raise ValueError("Website reader is busy. Try again later.")
     try:
@@ -159,8 +166,9 @@ def read_website(payload):
         # Respect robots rules when published; an unavailable robots file is not a bypass.
         p = urlsplit(url)
         robots_url = urlunsplit((p.scheme, p.netloc, "/robots.txt", "", ""))
+        parser = None
         try:
-            _, _, robots = fetch_public(robots_url, 250000, deadline)
+            _, _, robots = fetch_public(robots_url, 250000, deadline, original_host)
         except ValueError as exc:
             if str(exc) != "Website returned HTTP 404.":
                 raise ValueError("Could not establish website crawling permissions.") from None
@@ -169,7 +177,8 @@ def read_website(payload):
             parser.parse(robots.decode("utf-8", "replace").splitlines())
             if not parser.can_fetch(AGENT, url):
                 raise ValueError("Website robots rules disallow this read.")
-        final, kind, body = fetch_public(url, MAX_BYTES, deadline)
+        final, kind, body = fetch_public(url, MAX_BYTES, deadline, original_host,
+                                         (lambda target: parser.can_fetch(AGENT, target)) if parser else None)
         # Cross-origin redirects require separate explicit reading rather than silently
         # bypassing the destination's robots rules.
         if urlsplit(final).hostname != p.hostname:
