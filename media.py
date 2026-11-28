@@ -276,3 +276,53 @@ def local_vision(data, messages, directory):
     if not answer.strip():
         raise ValueError("Empty vision response.")
     return {"model": Path(directory).name, "text": answer}
+
+
+def inspect_image(data):
+    """Measure the actual pixels and extract English text, without pretending OCR is vision."""
+    import csv
+    from PIL import ImageOps, ImageStat
+
+    with Image.open(io.BytesIO(data)) as original:
+        if original.format not in ("PNG", "JPEG", "WEBP") or original.width * original.height > 16000000:
+            raise ValueError("Choose a PNG, JPEG or WebP up to 16 megapixels.")
+        image = ImageOps.exif_transpose(original).convert("RGB")
+        width, height = image.size
+        image.thumbnail((1600, 1600))
+        sample = image.resize((64, 64))
+        mean = ImageStat.Stat(sample).mean
+        brightness = round(sum(mean) / 3)
+        out = io.BytesIO()
+        image.save(out, "PNG")
+    result = {"width": width, "height": height, "brightness": brightness,
+              "text": "", "words": [], "ocrStatus": "No legible English text detected"}
+    try:
+        raw = subprocess.run(["tesseract", "stdin", "stdout", "-l", "eng", "tsv"],
+                             input=out.getvalue(), capture_output=True, timeout=25, check=True).stdout
+        if len(raw) > 1000000:
+            raise ValueError("OCR result exceeds the size limit.")
+        words = []
+        lines = {}
+        for row in csv.DictReader(io.StringIO(raw.decode("utf-8", "replace")), delimiter="\t"):
+            text = (row.get("text") or "").strip()
+            try:
+                confidence = float(row["conf"])
+                if row.get("level") != "5" or confidence < 0 or not text:
+                    continue
+                left, top, w, h = (int(row[k]) for k in ("left", "top", "width", "height"))
+            except (KeyError, ValueError, TypeError):
+                continue
+            if len(words) >= 350:
+                break
+            words.append({"text": text[:120], "confidence": round(confidence),
+                          "box": [round(left / image.width, 4), round(top / image.height, 4),
+                                  round(w / image.width, 4), round(h / image.height, 4)]})
+            key = tuple(row.get(k) for k in ("block_num", "par_num", "line_num"))
+            lines.setdefault(key, []).append(text[:120])
+        result["words"] = words
+        result["text"] = "\n".join(" ".join(line) for line in lines.values())[:12000]
+        if words:
+            result["ocrStatus"] = "English OCR; recognition confidence is not factual accuracy"
+    except (OSError, subprocess.SubprocessError, ValueError):
+        result["ocrStatus"] = "OCR unavailable; only measured image properties returned"
+    return result
