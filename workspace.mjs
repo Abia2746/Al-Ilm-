@@ -421,7 +421,7 @@ function citationView(parent, items) {
 function sourceEditor(parent,path,initial='',provenance='Local draft'){
   const editor=el(parent,'details');editor.open=true;editor.className='source-editor';
   el(editor,'summary','Edit or generate source');
-  note(editor,provenance+' · No repository writes or code execution.');
+  note(editor,provenance+' · No repository writes; supported test runs require explicit approval.');
   const name=input(editor,'Relative filename','text',path);name.maxLength=240;
   const body=input(editor,'Source code','textarea',initial);body.rows=14;body.maxLength=100000;
   const task=input(editor,'Requested code change','textarea');task.maxLength=600;
@@ -459,6 +459,38 @@ function sourceEditor(parent,path,initial='',provenance='Local draft'){
       });
     }finally{stop.remove();busy=false;}
   },true);
+  if(window.alIlmCloud?.testSnippet){
+    const tests=el(editor,'details');el(tests,'summary','Run Python function tests');
+    note(tests,'Restricted interpreter: one plain Python function, bounded arithmetic, lists, strings, conditions, assignments, for loops, and selected built-ins. No imports, external APIs, file access or full Python runtime.');
+    const cases=input(tests,'Test cases (JSON: args and expected)','textarea','[\n  {"args":[2,3],"expected":5}\n]');
+    cases.maxLength=18000;
+    const output=el(tests,'div');
+    button(tests,'Run test cases',async()=>{
+      if(busy)throw Error('Finish the current response first.');
+      let parsed;try{parsed=JSON.parse(needed(cases));}catch{throw Error('Enter valid JSON test cases.');}
+      if(!confirm('Send the function and test cases to Streamlit for bounded interpretation? Do not include secrets.'))return;
+      const base=body.value;busy=true;output.replaceChildren();
+      try{
+        const report=await window.alIlmCloud.testSnippet({source:base,cases:parsed});
+        el(output,'h3',report.passed+' / '+report.total+' test cases passed');
+        note(output,report.runtime+' · '+report.function);
+        for(const test of report.results){
+          el(output,'strong','Case '+test.case+' · '+(test.passed?'Passed':'Failed'));
+          note(output,'Expected: '+JSON.stringify(test.expected)+'\n'+(test.error?'Error: '+test.error:'Actual: '+JSON.stringify(test.actual)));
+        }
+        if(report.passed<report.total){
+          button(output,'Use failures to guide repair',()=>{
+            if(body.value!==base)throw Error('Source changed; run the tests again.');
+            const failed=report.results.filter(v=>!v.passed).map(v=>'Case '+v.case+': '+(v.error||'actual '+JSON.stringify(v.actual))+'; expected '+JSON.stringify(v.expected)).join('\n');
+            task.value=('Fix the function using these observed test failures. Preserve intended behavior.\n'+failed).slice(0,600);
+            scope.selectedIndex=1;
+            task.focus();
+            note(output,'Repair instruction prepared. Choose Propose code, review and apply the result, then rerun the same cases. Whole-file AI proposals are limited to 900 characters.');
+          });
+        }
+      }finally{busy=false;}
+    });
+  }
   button(editor,'Download source draft',()=>{
     const filename=needed(name).split('/').at(-1);
     download(filename,body.value,'text/plain');
@@ -2493,7 +2525,7 @@ function coding() {
   if (window.alIlmCloud) {
     note(
       panel,
-      'Paste a public GitHub repository URL into Chat to inspect and edit local source drafts. Download a reviewed patch. Repository execution and draft pull request publishing still require the personal-host edition.',
+      'Paste a public GitHub repository URL into Chat to inspect and edit local source drafts. Download a reviewed patch. Bounded Python function tests are available here; full repository execution and draft pull request publishing still require the personal-host edition.',
     );
     return;
   }
