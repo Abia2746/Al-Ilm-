@@ -386,3 +386,29 @@ export function repositoryPassage(source,question,max=700){
  while(end<lines.length&&end<start+14){const next=(quote?quote+'\n':'')+lines[end];if(next.length>max){if(!quote){quote=lines[end].slice(0,max);end++;}break;}quote=next;end++;}
  return {quote:quote||String(source).slice(0,max),line:start+1,lastLine:Math.max(start+1,end),lineCount:lines.length};
 }
+
+
+// Narrow automatic operation: append a uniquely named Markdown section.
+export function markdownAppendRequest(files,request){
+ const text=String(request);
+ if(text.length>4000 || /\b(?:insert\s+(?:before|after)|replace\s+(?:the|a)\s+section|remove\s+(?:the|a)\s+section)\b/i.test(text))return null;
+ if(!/\b(?:add(?:ing)?|append(?:ing)?)\b[\s\S]{0,140}\bsection\b/i.test(text))return null;
+ const heading=text.match(/\bsection\s+(?:titled|called|named)\s+["“]([^"”\r\n]{1,100})["”]/i);
+ if(!heading)return null;
+ const candidates=files.filter(f=>f.size>0&&f.size<=100000&&/\.md$/i.test(f.path)&&text.toLowerCase().split(/[\s"'\x60(),;:!?]+/).some(w=>w.replace(/\.$/,'')===f.path.toLowerCase()));
+ if(candidates.length!==1)return null;
+ const marker=/\nSection content \(exact\):[ \t]*\r?\n/i.exec(text);
+ return {path:candidates[0].path,heading:heading[1].trim(),literal:marker?text.slice(marker.index+marker[0].length).trim():null};
+}
+
+export function appendMarkdownSection(original,heading,body){
+ if(typeof original!=='string'||original.length>100000||!original.endsWith('\n')||original.includes('\r')||original.includes('\0'))throw Error('Original must be a supported LF-normalized Markdown file.');
+ if(typeof heading!=='string'||!/^[\p{L}\p{N}][\p{L}\p{N} .,&'’()/-]{0,99}$/u.test(heading))throw Error('Choose a simple section title.');
+ if(original.split('\n').some(line=>line.replace(/^#{1,6}\s+/,'').replace(/\s+#+\s*$/,'').trim().toLowerCase()===heading.toLowerCase()&&/^#{1,6}\s+/.test(line)))throw Error('That heading already exists. Review an existing-section edit instead.');
+ if(typeof body!=='string')throw Error('No section content returned.');
+ body=body.trim();
+ if(!body||body.length>1800||/[\x00-\x08\x0b-\x1f]/.test(body)||/^\s*(?:#{1,6}\s|~~~|\x60\x60\x60)/m.test(body)||/<\s*\/?\s*[a-z][^>]*>/i.test(body))throw Error('The draft is not a bounded standalone Markdown section. Review manually.');
+ const revised=original+(original.endsWith('\n\n')?'':'\n')+'## '+heading+'\n\n'+body+'\n';
+ if(revised.length>100000)throw Error('Revised file exceeds the editing limit.');
+ return revised;
+}
