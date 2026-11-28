@@ -61,6 +61,43 @@ export function generationBudget(effort,coding=false) {
   const code={Auto:512,Instant:256,Medium:384,High:640,'Extra High':768};
   return (coding?code:standard)[effort]||128;
 }
+// Conservative token estimate, not an exact model tokenizer.
+export function estimatedTokens(text) {
+  let units=0;
+  for(const ch of String(text))units+=ch.codePointAt(0)>127?2:1;
+  return Math.ceil(units/2)+12;
+}
+export function fitDeviceContext(messages, outputTokens, contextTokens=2048) {
+  const limit=contextTokens-outputTokens-128;
+  const cost=m=>estimatedTokens(m.content)+8;
+  const systems=messages.filter(m=>m.role==='system');
+  const conversation=messages.filter(m=>m.role!=='system');
+  const last=conversation.at(-1);
+  if(!last||last.role!=='user')throw Error('Context requires a current user request.');
+  let remaining=limit-systems.reduce((n,m)=>n+cost(m),0);
+  const kept=[];
+  let current={...last}, clipped=false;
+  if(cost(current)>remaining){
+    const marker='\n\nRequest:\n', at=current.content.lastIndexOf(marker);
+    if(at<0 || cost({...current,content:current.content.slice(at+marker.length)})>remaining)
+      throw Error('This request exceeds the local model context. Split it into smaller sections or use a larger-context host model.');
+    const question=current.content.slice(at+marker.length), optional=current.content.slice(0,at);
+    const suffix='\n[Some context omitted to fit the local model.]'+marker+question;
+    let lo=0,hi=optional.length;
+    while(lo<hi){const mid=Math.ceil((lo+hi)/2);if(cost({...current,content:optional.slice(0,mid)+suffix})<=remaining)lo=mid;else hi=mid-1;}
+    current.content=cost({...current,content:suffix})<=remaining?optional.slice(0,lo)+suffix:question;
+    clipped=true;
+  }
+  remaining-=cost(current);
+  for(let i=conversation.length-2;i>=1;i-=2){
+    const a=conversation[i],u=conversation[i-1];
+    if(a.role!=='assistant'||u.role!=='user')break;
+    const pair=cost(a)+cost(u);
+    if(pair>remaining)break;
+    kept.unshift(u,a);remaining-=pair;
+  }
+  return {messages:[...systems,...kept,current],omitted:conversation.length-kept.length-1,clipped};
+}
 export async function reviewAnswer({messages, mode, signal, generate, onDelta=()=>{}, onStage=()=>{}}) {
   const check = () => { if (signal?.aborted) throw new DOMException('Stopped','AbortError'); };
   check();
@@ -97,12 +134,21 @@ export async function reviewAnswer({messages, mode, signal, generate, onDelta=()
 export async function deviceChat(messages, mode, signal, onDelta, onStage) {
   if (!runtime) throw Error('Load a device model first.');
   const isCoding = typeof onStage === 'function' && codingRequest(messages);
+  let contextReduced = false;
   const generate = async (input, effort, emit) => {
+    const budget = generationBudget(effort, isCoding);
+    const fitted = fitDeviceContext(input, budget);
+    const reviewTurn = input.at(-1)?.content.startsWith('Review your previous answer against');
+    if (reviewTurn && (fitted.omitted || fitted.clipped)) {
+      const recent = fitted.messages.filter(m=>m.role!=='system');
+      if (recent.length < 3 || recent.at(-3).content !== input.at(-3)?.content || recent.at(-2).content !== input.at(-2)?.content) throw Error('Not enough context for review.');
+    }
+    if (!reviewTurn && (fitted.omitted || fitted.clipped)) contextReduced = true;
     const stream = await runtime.createChatCompletion({
-      messages: input,
+      messages: fitted.messages,
       stream: true,
       abortSignal: signal,
-      max_tokens: generationBudget(effort, isCoding),
+      max_tokens: budget,
       temperature: 0,
     });
     let answer = '';
@@ -120,7 +166,7 @@ export async function deviceChat(messages, mode, signal, onDelta, onStage) {
   ] : messages;
   const {answer, review} = await reviewAnswer({messages:input, mode, signal, generate, onDelta, onStage});
   return {
-    model: modelName + ' · on device' + (review === 'not requested' ? '' : ' · ' + review),
+    model: modelName + ' · on device' + (review === 'not requested' ? '' : ' · ' + review) + (contextReduced ? ' · context shortened' : ''),
     response: JSON.stringify({ blocks: [{ type: 'paragraph', text: answer }] }),
   };
 }
