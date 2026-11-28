@@ -47,6 +47,8 @@ import {
   modes,
   renderBlocks,
   validateResponse,
+  visualRequest,
+  visualText,
 } from './engine.mjs';
 import {
   keyedOptions,
@@ -432,7 +434,7 @@ function blockText(blocks) {
   return blocks
     .map(
       (b) =>
-        b.text ||
+        b.type==='visual'?visualText(b):b.text ||
         [b.question, b.answer].filter(Boolean).join('\n') ||
         [b.headers, ...b.rows].map((r) => r.join(' | ')).join('\n'),
     )
@@ -440,7 +442,7 @@ function blockText(blocks) {
 }
 // Citation targets come from the actual tool result, never from model-generated URLs.
 function documentBody(blocks) {
-  return blocks.map(b=>b.type==='heading'?'## '+b.text:b.type==='table'?[b.headers,...b.rows].map(row=>row.join(' | ')).join('\n'):b.type==='recall'?b.question+'\n'+b.answer:b.text||'').join('\n\n');
+  return blocks.map(b=>b.type==='visual'?visualText(b):b.type==='heading'?'## '+b.text:b.type==='table'?[b.headers,...b.rows].map(row=>row.join(' | ')).join('\n'):b.type==='recall'?b.question+'\n'+b.answer:b.text||'').join('\n\n');
 }
 function tableCSV(blocks) {
   const tables=blocks.filter(b=>b.type==='table'&&b.headers?.length&&b.rows?.length);
@@ -1349,7 +1351,9 @@ function chat() {
       status.textContent = 'Waiting for local model…';
       try {
         let modelBlocks, toolSources = [];
-        if (tools.kind==='chat' && !tools.research && !fileEvidence.length && !excerpt && /^(?:can|could)\s+(?:u|you)\s+(?:actually\s+)?(?:code|program|write code|help (?:me )?(?:with|to) code)[?!. ]*$/i.test(prompt)) {
+        const visual=tools.kind==='chat'&&!tools.research&&!tools.artifact&&!fileEvidence.length&&!excerpt?visualRequest(prompt):null;
+        if(visual){model='Al-ʿIlm · visual tools';modelBlocks=visual;}
+        else if (tools.kind==='chat' && !tools.research && !fileEvidence.length && !excerpt && /^(?:can|could)\s+(?:u|you)\s+(?:actually\s+)?(?:code|program|write code|help (?:me )?(?:with|to) code)[?!. ]*$/i.test(prompt)) {
           model='Al-ʿIlm';
           modelBlocks=[{type:'paragraph',text:'Yes. I can help you write, explain and debug code, including Python, JavaScript, HTML and CSS.'},{type:'paragraph',text:'I can also inspect public GitHub repositories, propose source edits and downloadable patches, and run supported Python function tests. Full repository execution requires the personal host. With a configured GitHub App connection, reviewed file changes can be published from Streamlit as draft pull requests.'},{type:'paragraph',text:'Tell me what you want to build, paste your code, or share a public GitHub repository URL.'}];
         } else if (tools.kind === 'memory') {
