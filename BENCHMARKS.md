@@ -6,14 +6,14 @@ Measured on 28 November 2026 in a Linux CPU environment. The private app has no 
 
 | Suite | Observed result |
 |---|---|
-| JavaScript unit and regression suite | 23 passed. Includes PDF layout identifiers, scheme joins, source validation, DOI/title comparison, study intervals, histogram totals, recurring tasks, backup import and permission scopes. |
-| Python core integration suite | 19 passed. Includes real PDF extraction and scanned-page OCR, HTTPS authentication, host/origin checks, queue recovery, Git patch validation and exact arithmetic. |
-| Browser workflows | 14 scenarios in Chromium and WebKit. Includes chat follow-up, project isolation, opt-in memory, restored backups, artifact downloads, CSV worker, reading permissions, persistent notes after the host is shut down and responsive widths from 390 to 1024 CSS pixels. |
-| Host text-model integrations | Six passed using Qwen2.5-1.5B-Instruct Q4_K_M. Exercised chat through the browser, research citation attachment, examiner feedback, app specification generation, scheduled recall-card generation and a real model-generated Git patch. |
+| JavaScript unit and regression suite | 30 passed. Includes PDF layout identifiers, scheme joins, source validation, DOI/title comparison, study intervals, histogram totals, recurring tasks, backup import and permission scopes. |
+| Python core integration suite | 24 passed. Includes real PDF extraction and scanned-page OCR, HTTPS authentication, host/origin checks, queue recovery, Git patch validation and exact arithmetic. |
+| Browser workflows | 16 scenarios passed in Chromium and 16 in Linux WebKit, including separate filtered question and answer downloads, native math elements and quartile export. Includes chat follow-up, project isolation, opt-in memory, restored backups, artifact downloads, CSV worker, reading permissions, persistent notes after the host is shut down and responsive widths from 390 to 1024 CSS pixels. |
+| Host text-model integrations | Seven passed using Qwen2.5-1.5B-Instruct Q4_K_M. Exercised chat through the browser, research citation attachment, examiner feedback, app specification generation, scheduled recall-card generation and model-generated Git patches against one file and two coordinated files. |
 | On-device inference | Chromium and WebKit loaded SmolLM2-360M-Instruct Q4_K_M from a selected file and generated the answer locally. Request inspection checked zero POST requests and no external HTTP origins. WebKit uses a separately bundled, same-origin compatibility runtime. |
 | Vision and conversation | SmolVLM-256M identified the colour of a red circle and correctly answered the follow-up asking for its shape. Two turns from one simple generated image provide a functional check only. |
 | Speech | The English tiny model transcribed a synthetic sentence exactly with two of three tested Flite voices. The third voice was poorly recognised. A separate human-read benchmark is below. |
-| Research providers | A live Wikipedia search returned four extracts with permanent revision links. A live Crossref lookup resolved the registered title and year of DOI 10.1037/h0043158. These checks establish retrieval/provenance. A citation’s support for a particular interpretation needs separate evaluation. |
+| Research providers | A live Wikipedia search returned four extracts with permanent revision links. A live bibliographic search returned four DOI-linked abstracts for “testing effect retrieval practice”. A live Crossref lookup resolved the registered title and year of DOI 10.1037/h0043158. These checks establish retrieval/provenance. A citation’s support for a particular interpretation needs separate evaluation. |
 
 ## Image-generation result
 
@@ -38,9 +38,22 @@ Model file SHA-256 digests from the measured run:
 
 ## Past-paper benchmark
 
-The 16-question regression paper produced 16 correct question extractions, mark values and shuffled scheme joins. Topic classification improved from 13/16 to 16/16 after expanding the taxonomy using these examples. One measured 100-run loop on the final taxonomy gave a median of 0.68 ms and a 95th percentile of 1.76 ms for indexing the prepared text. PDF extraction, OCR and rendering are excluded.
+The 16-question regression paper produced 16 correct question extractions, mark values and shuffled scheme joins. Topic classification improved from 13/16 to 16/16 after expanding the taxonomy using these examples. One measured 100-run loop on the final taxonomy gave a median of 0.48 ms and a 95th percentile of 0.72 ms for indexing the prepared text. PDF extraction, OCR and rendering are excluded.
 
 An additional set of 18 authored prompts across Psychology, Sociology and Law produced **14 correct topics, four abstentions and zero wrong assignments**. Both sets are synthetic. An independent authorised corpus with human-labelled topics, scheme links and ambiguous items is still needed. Generated text-layer and image-only PDF files exercise the extraction code separately.
+
+### Published psychology exam PDFs
+
+Al-ʿIlm imported the two question PDFs and matching solution PDFs from MIT OpenCourseWare's *9.00SC Introduction to Psychology*, Fall 2011. The earlier parser produced 118 candidate questions across the two papers. Number-led continuation lines and running headers inflated that count.
+
+| Paper | Indexed questions | Correct MC question ID and option | Additional automatic matches |
+|---|---:|---:|---:|
+| Exam 1 | 53 | 46/46 | 0 |
+| Exam 2 | 52 | 41/41 | 0 |
+
+The production importer reads positioned coloured labels through Poppler. The benchmark reads blue glyph spans through a separate PyMuPDF implementation and compares the expected letter and sequential question ID. It tests a specific solution format. The 18 short-answer prompts have no automatic match in this mode. These papers supply no AQA topic labels or examiner judgements. The two papers informed development, so their scores measure regression performance.
+
+Download each exam and its solutions from the course and run `python3 benchmark_exam_pdf.py question.pdf solution.pdf` with Poppler and PyMuPDF installed. The repository contains the benchmark code. The exam materials are available from [MIT OCW Exam 1](https://ocw.mit.edu/courses/9-00sc-introduction-to-psychology-fall-2011/pages/exam-1/) and [MIT OCW Exam 2](https://ocw.mit.edu/courses/9-00sc-introduction-to-psychology-fall-2011/pages/exam-2/) under the [OCW terms](https://ocw.mit.edu/pages/privacy-and-terms-of-use/).
 
 ## Speech benchmark
 
