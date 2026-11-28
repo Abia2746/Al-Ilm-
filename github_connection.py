@@ -5,6 +5,8 @@ import os
 import re
 import secrets
 import time
+import hashlib
+import threading
 from urllib.parse import quote, urlencode
 from urllib.request import Request, build_opener
 from urllib.error import HTTPError, URLError
@@ -13,6 +15,10 @@ from source_change import prepare_source_change
 
 STATE = "alilm_github_connection"
 SHA = re.compile(r"[a-f0-9]{40}")
+# Single-process, short-lived callback rendezvous; credentials stay in originating session.
+_PENDING = {}
+_LOCK = threading.Lock()
+_CALLBACK = "https://a7vcyqu5e8jcyt9hzvpwtm.streamlit.app/"
 
 def github_request(path, token=None, method="GET", payload=None, oauth=False):
     if oauth:
@@ -54,6 +60,9 @@ def connection_action(session, payload, call=github_request, now=time.time):
     if action=="status":
         return {"configured":configured,"connected":bool(state.get("token")),"login":state.get("login",""),"repo":state.get("repo","")}
     if action=="disconnect":
+        if state.get("web_state"):
+            with _LOCK:
+                _PENDING.pop(state["web_state"],None)
         session.pop(STATE,None)
         return {"connected":False,"message":"Session disconnected. Revoke the app authorization on GitHub to invalidate it there as well."}
     if not configured:
@@ -61,8 +70,23 @@ def connection_action(session, payload, call=github_request, now=time.time):
     if action=="start":
         if state.get("token"):
             raise ValueError("Disconnect the current GitHub session first.")
-        if state.get("device") and state.get("expires",0)>now():
+        if (state.get("device") or state.get("web_state")) and state.get("expires",0)>now():
             raise ValueError("An authorization is already pending. Finish or cancel it first.")
+        if os.environ.get("ALILM_GITHUB_APP_CLIENT_SECRET","").strip():
+            nonce=secrets.token_urlsafe(32)
+            verifier=secrets.token_urlsafe(48)
+            challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+            expires=now()+600
+            with _LOCK:
+                for key in list(_PENDING):
+                    if _PENDING[key]["expires"]<=now():
+                        del _PENDING[key]
+                if len(_PENDING)>=100:
+                    raise ValueError("Authorization is busy. Try again shortly.")
+                _PENDING[nonce]={"expires":expires}
+            session[STATE]={"web_state":nonce,"verifier":verifier,"expires":expires,"next_poll":now()+5}
+            url="https://github.com/login/oauth/authorize?"+urlencode({"client_id":client_id,"redirect_uri":_CALLBACK,"state":nonce,"code_challenge":challenge,"code_challenge_method":"S256"})
+            return {"flow":"web","authorization_url":url,"interval":5,"expires_in":600}
         out=call("/login/device/code",method="POST",payload={"client_id":client_id},oauth=True)
         code=out.get("device_code")
         user_code=out.get("user_code")
@@ -71,12 +95,34 @@ def connection_action(session, payload, call=github_request, now=time.time):
         interval=max(5,min(60,int(out.get("interval",5))))
         expires=max(1,min(900,int(out.get("expires_in",900))))
         session[STATE]={"device":code,"expires":now()+expires,"next_poll":now()+interval,"interval":interval}
-        return {"verification_uri":"https://github.com/login/device","user_code":user_code,"interval":interval,"expires_in":expires}
+        return {"flow":"device","verification_uri":"https://github.com/login/device","user_code":user_code,"interval":interval,"expires_in":expires}
     if action=="poll":
+        if state.get("web_state"):
+            if now()<state["next_poll"]:
+                return {"connected":False,"pending":True,"interval":5}
+            state["next_poll"]=now()+5
+            session[STATE]=state
+            with _LOCK:
+                entry=_PENDING.get(state["web_state"])
+                if entry and (entry.get("code") or entry.get("denied")):
+                    entry=_PENDING.pop(state["web_state"])
+                else:
+                    entry=None
+            if not entry:
+                return {"connected":False,"pending":True,"interval":5}
+            if entry.get("denied") or entry["expires"]<=now():
+                session.pop(STATE,None)
+                raise ValueError("GitHub authorization was declined or expired.")
+            try:
+                out=call("/login/oauth/access_token",method="POST",payload={"client_id":client_id,"client_secret":os.environ["ALILM_GITHUB_APP_CLIENT_SECRET"],"code":entry["code"],"redirect_uri":_CALLBACK,"code_verifier":state["verifier"]},oauth=True)
+                return complete_connection(session,out,call,now)
+            except Exception:
+                session.pop(STATE,None)
+                raise
         if not state.get("device"):
             raise ValueError("Start a new authorization.")
         if now()<state["next_poll"]:
-            return {"connected":False,"pending":True,"message":"Wait for GitHub's polling interval."}
+            return {"connected":False,"pending":True,"interval":state["interval"],"message":"Waiting for GitHub authorization."}
         state["next_poll"]=now()+state["interval"]
         session[STATE]=state
         out=call("/login/oauth/access_token",method="POST",payload={"client_id":client_id,"device_code":state["device"],"grant_type":"urn:ietf:params:oauth:grant-type:device_code"},oauth=True)
@@ -85,19 +131,8 @@ def connection_action(session, payload, call=github_request, now=time.time):
                 state["interval"]+=5
                 state["next_poll"]=now()+state["interval"]
                 session[STATE]=state
-            return {"connected":False,"pending":True,"message":"Authorization pending. Complete it on GitHub, then check again."}
-        token=out.get("access_token","")
-        # Accept GitHub App user tokens, not broad OAuth App tokens or personal access tokens.
-        if not isinstance(token,str) or not token.startswith("ghu_"):
-            session.pop(STATE,None)
-            raise ValueError("Authorization failed or expired. Use a GitHub App, not an OAuth App.")
-        user=call("/user",token=token)
-        login=user.get("login","")
-        if not re.fullmatch(r"[A-Za-z0-9-]{1,39}",login):
-            session.pop(STATE,None)
-            raise ValueError("GitHub account could not be verified.")
-        session[STATE]={"token":token,"login":login,"expires":now()+max(1,min(28800,int(out.get("expires_in",28800))))}
-        return {"connected":True,"login":login,"repo":""}
+            return {"connected":False,"pending":True,"interval":state["interval"],"message":"Waiting for GitHub authorization."}
+        return complete_connection(session,out,call,now)
     token=state.get("token")
     if not token:
         raise ValueError("Connect and authorize your GitHub account first.")
@@ -224,3 +259,35 @@ def repository_choices(token,call=github_request):
         if page==2:
             limited=True
     return {"repositories":sorted(choices.values(),key=lambda v:v["name"].lower())[:300],"limited":limited or len(choices)>300}
+
+
+def complete_connection(session,out,call,now):
+    token=out.get("access_token","")
+    # Accept GitHub App user tokens, not broad OAuth App tokens or personal access tokens.
+    if not isinstance(token,str) or not token.startswith("ghu_"):
+        session.pop(STATE,None)
+        raise ValueError("Authorization failed or expired. Use a GitHub App, not an OAuth App.")
+    user=call("/user",token=token)
+    login=user.get("login","")
+    if not re.fullmatch(r"[A-Za-z0-9-]{1,39}",login):
+        session.pop(STATE,None)
+        raise ValueError("GitHub account could not be verified.")
+    session[STATE]={"token":token,"login":login,"expires":now()+max(1,min(28800,int(out.get("expires_in",28800))))}
+    return {"connected":True,"login":login,"repo":""}
+
+
+def accept_web_callback(state,code=None,denied=False,now=time.time):
+    """One-time callback handoff; no token exchange in the callback session."""
+    if not isinstance(state,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",state):
+        return False
+    if not denied and (not isinstance(code,str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,200}",code)):
+        return False
+    with _LOCK:
+        entry=_PENDING.get(state)
+        if not entry or entry["expires"]<=now() or entry.get("code") or entry.get("denied"):
+            return False
+        if denied:
+            entry["denied"]=True
+        else:
+            entry["code"]=code
+    return True
