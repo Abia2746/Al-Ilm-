@@ -48,6 +48,13 @@ if (
         if request.get("path") == "runtime":
             runtime(dest)
             result = {"json": {"ok": True}}
+        elif request.get("path") == "github/connect":
+            import json
+            from github_connection import connection_action
+            body = request.get("body")
+            if not isinstance(body, str) or len(body) > 700000:
+                raise ValueError("Invalid GitHub connection request.")
+            result = {"json": connection_action(st.session_state, json.loads(body))}
         else:
             result = dispatch(request)
     except Exception as exc:
