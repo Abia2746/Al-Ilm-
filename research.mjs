@@ -124,6 +124,7 @@ export async function searchScholarly(query, request = fetch) {
       title,
       text,
       url: 'https://doi.org/' + item.DOI.split('/').map(encodeURIComponent).join('/'),
+      date: (item.published?.['date-parts']?.[0]||[]).slice(0,3).map(String).join('-').slice(0,40),
       at: new Date().toISOString(),
     });
   }
@@ -151,7 +152,7 @@ export async function researchBrief(query, searches, rank) {
     // Long abstracts often arrive as one paragraph. Preserve the exact source span for inspection.
     const found = rank(query, [source])[0];
     if (found) hits.push({ ...found, provider: source.provider, date: source.date || '' });
-    else if (source.provider === 'GOV.UK' || source.provider === 'Brave') hits.push({title:source.title,url:source.url,quote:source.text,line:1,score:0,provider:source.provider,date:source.date||''});
+    else if (source.provider === 'GOV.UK' || source.provider === 'Brave' || source.provider === 'Brave (optional)') hits.push({title:source.title,url:source.url,quote:source.text,line:1,score:0,provider:source.provider,date:source.date||''});
   }
   hits.sort((a, b) => b.score - a.score);
   return { query, hits, failed, discovered: documents.size };
@@ -562,7 +563,7 @@ export async function investigateResearch({queries,roots=[],search,read,rank,sig
  };
  for(const q of queries.slice(0,3))await runQuery(q);
  const first=queries[0]||'';
- if(first&&hits.size<8)await runQuery((first+' review evidence').slice(0,300));
+ if(first&&(hits.size<8||researchDiversity([...hits.values()]).length<6)){const follow=(first+' review evidence').slice(0,300);if(!queries.includes(follow))await runQuery(follow);}
  const readOne=async (url,root=false)=>{
    stop();if(!validSearchLink(url)||attempted.has(researchIdentity({url}))||attempted.size>=8)return;
    attempted.add(researchIdentity({url}));onStage('Reading: '+url);
