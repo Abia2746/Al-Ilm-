@@ -258,7 +258,7 @@ async function ensureQuality(signal,allowDownload=false){
     if(signal?.aborted)throw new DOMException('Stopped','AbortError');
     status.textContent='Loading Quality AI…';qualityActive=false;manualModel=false;activeAdvancedFile=undefined;
     await loadDevice(new File([blob],qualityName),{context:4096,quality:true});
-    qualityActive=true;preferQuality(true);
+    qualityActive=true;advancedModelFile=undefined;preferQuality(true);
   })().finally(()=>{qualityLoading=undefined;});
   await qualityLoading;
 }
@@ -278,7 +278,7 @@ function qualityControls(parent){
   },true);
   button(card,'Use Lightweight AI',async()=>{
     if(busy||starterLoading||qualityLoading)throw Error('Finish the current response first.');
-    preferQuality(false);if(qualityActive)await unloadDevice();qualityActive=false;manualModel=false;activeAdvancedFile=undefined;
+    preferQuality(false);if(deviceModel())await unloadDevice();qualityActive=false;manualModel=false;activeAdvancedFile=undefined;advancedModelFile=undefined;
     current.textContent='Lightweight selected · loads automatically on send';status.textContent='Lightweight selected.';
   });
   button(card,'Remove cached Quality model',async()=>{
