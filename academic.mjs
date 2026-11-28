@@ -1,0 +1,71 @@
+// Question identifiers retain leading zeros and separate subparts.
+export function sections(text) {
+  const entries = [];
+  let current;
+  for (const line of text.replace(/\r/g, '').split('\n')) {
+    const match = line.match(/^\s*(?:Question\s+|Q\s*)?(\d{1,2}(?:\s*\.\s*\d{1,2}|\s*\([a-z]\))?)(?:[.)](?=\s)|\s*[:–-])?\s+(.+?)\s*$/i);
+    if (match && !/^marks?\b/i.test(match[2])) {
+      current = {id:match[1].replace(/\s/g,''), text:match[2]};
+      entries.push(current);
+    } else if (current && line.trim()) {
+      current.text += '\n' + line.trim();
+    }
+  }
+  return entries;
+}
+
+export function classify(text, taxonomy) {
+  const terms = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+  const normalized = ' ' + terms.join(' ') + ' ';
+  const scores = Object.entries(taxonomy).map(([topic, words]) => ({
+    topic, score:words.filter(word => normalized.includes(' ' + word.toLowerCase().trim() + ' ')).length
+  })).sort((a,b) => b.score-a.score);
+  return scores[0]?.score && scores[0].score !== scores[1]?.score ? scores[0].topic : 'Review topic';
+}
+
+export const topics = {
+  'Memory':['eyewitness','memory','retrieval','working memory'],
+  'Relationships':['self disclosure','filter theory','relationships'],
+  'Attachment':['attachment','maternal deprivation'],
+  'Families and households':['childhood','family','families','households'],
+  'Crime and deviance':['crime','deviance','labelling'],
+  'Education':['education','pupils','schools'],
+  'Criminal law':['mens rea','insanity','actus reus','attempted murder'],
+  'Tort':['negligence','duty of care','nuisance']
+};
+
+export function indexPaper(paper, scheme, taxonomy=topics) {
+  const questions = sections(paper);
+  const criteria = sections(scheme);
+  if (!questions.length) throw Error('No numbered questions found. Check the extracted text.');
+  const key = id => id.replace(/\d+/g,n=>String(Number(n))).toLowerCase();
+  const group = rows => {
+    const groups = new Map();
+    for (const row of rows) {
+      const k = key(row.id);
+      if (!groups.has(k)) groups.set(k,[]);
+      groups.get(k).push(row);
+    }
+    return groups;
+  };
+  const answers = group(criteria), counts = group(questions);
+  return questions.map(q => {
+    const k=key(q.id), hits=answers.get(k)||[];
+    const mark=q.text.match(/[[(]\s*(\d{1,2})\s*marks?\s*[\])]/i);
+    return {...q,topic:classify(q.text,taxonomy),marks:mark?Number(mark[1]):null,
+      scheme:counts.get(k).length===1 && hits.length===1?hits[0].text:null};
+  });
+}
+
+export function evidence(query, sources) {
+  const words=[...new Set(query.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)||[])];
+  return sources.flatMap(source=>source.text.split(/\r?\n/).map((quote,i)=>({
+    title:source.title, line:i+1, quote, score:words.filter(w=>quote.toLowerCase().includes(w)).length
+  }))).filter(hit=>hit.score).sort((a,b)=>b.score-a.score).slice(0,8);
+}
+
+export function review(card, recalled, now=Date.now()) {
+  const days=recalled?Math.min(60,Math.max(1,(card.days||0)*2)):0;
+  return {...card,known:card.known+Number(recalled),missed:card.missed+Number(!recalled),
+    days,due:now+(days?days*86400000:600000)};
+}
