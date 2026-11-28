@@ -181,9 +181,20 @@ function automaticBudget(messages, requested = 'Auto') {
 const starterURL =
   'https://huggingface.co/bartowski/SmolLM2-360M-Instruct-GGUF/resolve/7be6f65f1db715fe5dc5a4634c0d459b4eed42ec/SmolLM2-360M-Instruct-Q4_K_M.gguf';
 const starterSize = 270590880;
-let starterLoading;
-async function ensureStarter(signal) {
-  if (deviceModel()) return;
+function chooseBrowserModel({mode, advanced, manual, starterAvailable}) {
+  if (manual) return 'manual';
+  if (advanced && (mode === 'High' || mode === 'Extra High' || !starterAvailable)) return 'advanced';
+  return 'starter';
+}
+let starterLoading, advancedModelFile, activeAdvancedFile, manualModel = false;
+async function cachedStarter() {
+  try {
+    const cache = await window.caches?.open('alilm-starter-weights');
+    return Boolean(await cache?.match(starterURL));
+  } catch { return false; }
+}
+async function ensureStarter(signal, switchFromAdvanced = false) {
+  if (deviceModel() && !switchFromAdvanced) return;
   if (!starterLoading) {
     starterLoading = (async () => {
       const cache = await window.caches?.open('alilm-starter-weights').catch(() => null);
@@ -205,6 +216,8 @@ async function ensureStarter(signal) {
       if (signal?.aborted) throw new DOMException('Stopped', 'AbortError');
       status.textContent = 'Loading local AI…';
       await loadDevice(new File([blob], 'SmolLM2-360M-Instruct-Q4_K_M.gguf'));
+      activeAdvancedFile = undefined;
+      manualModel = false;
     })().finally(() => { starterLoading = undefined; });
   }
   await starterLoading;
@@ -212,10 +225,25 @@ async function ensureStarter(signal) {
 async function chatResponse(args, signal, onDelta) {
   // Keep a user-selected model active; otherwise restore the free cached starter.
   // Never upload prompts to an external inference provider or silently download weights.
-  if (window.alIlmCloud && !deviceModel()) await ensureStarter(signal);
+  const mode = automaticBudget(args.messages, args.mode);
+  if (window.alIlmCloud) {
+    const selected = chooseBrowserModel({
+      mode, advanced: Boolean(advancedModelFile), manual: manualModel && Boolean(deviceModel()),
+      starterAvailable: Boolean(deviceModel() && !activeAdvancedFile && !manualModel) || await cachedStarter(),
+    });
+    if (signal?.aborted) throw new DOMException('Stopped', 'AbortError');
+    if (selected === 'advanced' && (activeAdvancedFile !== advancedModelFile || !deviceModel())) {
+      status.textContent = 'Loading advanced local AI…';
+      await window.alIlmCloud.runtime();
+      if (signal?.aborted) throw new DOMException('Stopped', 'AbortError');
+      await loadDevice(advancedModelFile);
+      activeAdvancedFile = advancedModelFile;
+    } else if (selected === 'starter') {
+      await ensureStarter(signal, Boolean(activeAdvancedFile && deviceModel()));
+    }
+  }
   if (signal?.aborted) throw new DOMException('Stopped', 'AbortError');
   if (deviceModel()) {
-    const mode = automaticBudget(args.messages, args.mode);
     status.textContent = 'Responding · ' + mode + ' effort';
     const messages = [
       { role: 'system', content: 'You are Al-Ilm, a helpful AI assistant. You can write, explain and debug code as text. Provide useful code when asked. Be accurate and concise. Use Markdown when helpful. Do not claim to have browsed, executed code or edited files unless a real tool did so.' },
@@ -561,7 +589,7 @@ function chat() {
         send.disabled = false;
         const current = $('send-chat');
         if (current) current.disabled = false;
-        if (/^(Waiting for local model|Responding ·|Preparing local AI|Downloading free local AI|Loading local AI)/.test(status.textContent)) status.textContent = '';
+        if (/^(Waiting for local model|Responding ·|Preparing local AI|Downloading free local AI|Loading local AI|Loading advanced local AI)/.test(status.textContent)) status.textContent = '';
       }
     },
     true,
@@ -1967,13 +1995,41 @@ function settings() {
     status.textContent = 'Loading the model on this device…';
     if (window.alIlmCloud) await window.alIlmCloud.runtime();
     await loadDevice(weights.files[0]);
+    manualModel = true;
+    activeAdvancedFile = undefined;
     status.textContent = 'Device model ready · ' + deviceModel();
   });
   button(device, 'Unload device model', async () => {
     if (busy) throw Error('Finish the current response first.');
     await unloadDevice();
+    manualModel = false;
+    activeAdvancedFile = undefined;
     status.textContent = 'Device model unloaded.';
   });
+  if (window.alIlmCloud) {
+    el(device, 'h3', 'Automatic model routing');
+    el(device, 'small', 'Optional: register a compatible stronger GGUF from your device. Auto uses it for demanding requests and the cached starter for simple requests. Files are not uploaded; registration lasts until this tab closes. Switching models can take time.');
+    const advanced = input(device, 'Advanced GGUF model (optional)', 'file');
+    advanced.accept = '.gguf';
+    button(device, 'Register advanced model for Auto', async () => {
+      if (busy || starterLoading) throw Error('Finish the current response or model load first.');
+      const file = advanced.files[0];
+      if (!file || !file.name.toLowerCase().endsWith('.gguf') || await file.slice(0, 4).text() !== 'GGUF') throw Error('Choose a valid GGUF file.');
+      advancedModelFile = file;
+      manualModel = false;
+      if (deviceModel() && !activeAdvancedFile) {
+        await unloadDevice();
+      }
+      status.textContent = 'Advanced model registered · ' + file.name;
+    });
+    button(device, 'Remove advanced Auto model', async () => {
+      if (busy || starterLoading) throw Error('Finish the current response or model load first.');
+      if (activeAdvancedFile && deviceModel()) await unloadDevice();
+      activeAdvancedFile = undefined;
+      advancedModelFile = undefined;
+      status.textContent = 'Advanced model removed.';
+    });
+  }
   button(device, 'Enable offline workspace', async () => {
     if (!navigator.serviceWorker || !window.caches)
       throw Error('Offline mode requires a supported secure browser.');
