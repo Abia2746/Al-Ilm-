@@ -412,3 +412,28 @@ export function appendMarkdownSection(original,heading,body){
  if(revised.length>100000)throw Error('Revised file exceeds the editing limit.');
  return revised;
 }
+
+
+// Tests are supplied by the user, never invented or weakened by the repair model.
+export function pythonRepairRequest(files,request){
+ const text=String(request);
+ if(text.length>5000)return null;
+ const marker=/\nTest cases \(JSON\):[ \t]*\r?\n/i.exec(text);
+ if(!marker)return null;
+ const prefix=text.slice(0,marker.index);
+ const match=prefix.match(/\b(?:repair|fix|correct)\s+(?:the\s+)?(?:Python\s+)?function\s+[\x60"']?([A-Za-z_][A-Za-z0-9_]{0,79})[\x60"']?\s+in\s+[\x60"']?([A-Za-z0-9_/-]+\.py)[\x60"']?(?=\s|[.,;:]|$)/i);
+ if(!match)return null;
+ const file=files.find(f=>f.path===match[2]&&f.size>0&&f.size<=100000);
+ if(!file)return null;
+ let cases;
+ try{cases=JSON.parse(text.slice(marker.index+marker[0].length));}catch{throw Error('Supply a valid JSON array after Test cases (JSON):');}
+ if(!Array.isArray(cases)||cases.length<1||cases.length>10||JSON.stringify(cases).length>1200||!cases.every(c=>c&&typeof c==='object'&&Array.isArray(c.args)&&Object.hasOwn(c,'expected')))throw Error('Supply one to ten bounded test cases with args and expected.');
+ return {path:file.path,function:match[1],cases,goal:prefix.slice(0,800)};
+}
+export function extractPythonReplacement(answer){
+ const text=String(answer).trim();
+ const fenced=text.match(/^\x60\x60\x60(?:python|py)?\s*\r?\n([\s\S]+?)\r?\n\x60\x60\x60$/i);
+ const code=(fenced?fenced[1]:text).trimEnd()+'\n';
+ if(code.length>5000||!/^def [A-Za-z_][A-Za-z0-9_]*\(/.test(code)||/\x60\x60\x60/.test(code))throw Error('Model did not return a bounded replacement function.');
+ return code;
+}
