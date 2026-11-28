@@ -11,7 +11,12 @@ OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
 COMPARE = {ast.Eq: operator.eq, ast.NotEq: operator.ne, ast.Lt: operator.lt,
            ast.LtE: operator.le, ast.Gt: operator.gt, ast.GtE: operator.ge}
 
-def checked(value, depth=0):
+def checked(value, depth=0, budget=None):
+    if budget is None:
+        budget = [1000]
+    budget[0] -= 1
+    if budget[0] < 0:
+        raise ValueError("Data structure exceeds 1,000 values.")
     if depth > 4:
         raise ValueError("Nested data exceeds the limit.")
     if value is None or type(value) is bool:
@@ -21,7 +26,7 @@ def checked(value, depth=0):
     if type(value) is str and len(value) <= 1000:
         return value
     if type(value) is list and len(value) <= 100:
-        return [checked(x, depth+1) for x in value]
+        return [checked(x, depth+1, budget) for x in value]
     raise ValueError("Value outside supported types or size limits.")
 
 class Interpreter:
@@ -160,7 +165,7 @@ def run_cases(payload):
             vm=Interpreter()
             _,actual=vm.statements(func.body,dict(zip((a.arg for a in args.args),supplied)))
             actual=checked(actual)
-            results.append({"case":i+1,"passed":type(actual) is type(expected) and actual==expected,"actual":actual,"expected":expected})
+            results.append({"case":i+1,"passed":(type(actual) is type(expected) or type(actual) in (int,float) and type(expected) in (int,float)) and actual==expected,"actual":actual,"expected":expected})
         except (ValueError,TypeError,ArithmeticError,IndexError,RecursionError) as exc:
             results.append({"case":i+1,"passed":False,"error":str(exc)[:200],"expected":expected})
     return {"function":func.name,"passed":sum(x["passed"] for x in results),"total":len(results),"results":results,
