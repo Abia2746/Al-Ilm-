@@ -49,6 +49,7 @@ import {
   validateResponse,
   visualRequest,
   visualText,
+  flashcardQuizRequest,
 } from './engine.mjs';
 import {
   keyedOptions,
@@ -1351,7 +1352,7 @@ function chat() {
       status.textContent = 'Waiting for local model…';
       try {
         let modelBlocks, toolSources = [];
-        const visual=tools.kind==='chat'&&!tools.research&&!tools.artifact&&!fileEvidence.length&&!excerpt?visualRequest(prompt):null;
+        const visual=tools.kind==='chat'&&!tools.research&&!tools.artifact&&!fileEvidence.length&&!excerpt?(visualRequest(prompt)||flashcardQuizRequest(prompt,p.cards)):null;
         if(visual){model='Al-ʿIlm · visual tools';modelBlocks=visual;}
         else if (tools.kind==='chat' && !tools.research && !fileEvidence.length && !excerpt && /^(?:can|could)\s+(?:u|you)\s+(?:actually\s+)?(?:code|program|write code|help (?:me )?(?:with|to) code)[?!. ]*$/i.test(prompt)) {
           model='Al-ʿIlm';
