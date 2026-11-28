@@ -236,7 +236,7 @@ class Handler(BaseHTTPRequestHandler):
                     if self.path == "/api/vision"
                     else 8_000_000
                     if self.path
-                    in ("/api/pdf", "/api/ocr", "/api/dictate", "/api/office/read")
+                    in ("/api/pdf", "/api/ocr", "/api/image/inspect", "/api/dictate", "/api/office/read")
                     else 200_000
                 )
             ):
@@ -330,6 +330,10 @@ class Handler(BaseHTTPRequestHandler):
                     ) from exc
                 finally:
                     media_slot.release()
+            elif self.path == "/api/image/inspect":
+                from media import inspect_image
+
+                result = inspect_image(data)
             elif self.path == "/api/ocr":
                 from media import ocr
 
