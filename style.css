@@ -661,3 +661,5 @@ html.embedded-workspace .chat-thread:has(.welcome){justify-content:center}
 html.embedded-workspace body:has(.welcome):not(.using-tool) .welcome{margin:1rem 0}
 html.embedded-workspace .message.assistant h1,html.embedded-workspace .message.assistant h2{font-family:system-ui,sans-serif;letter-spacing:-.025em}
 @media(max-height:430px){html.embedded-workspace .composer{max-height:65%}html.embedded-workspace .chat-thread{padding-top:.35rem}}
+
+.github-header-button{font-size:.83rem;white-space:nowrap}.quality-settings{margin-top:1rem;padding-top:.65rem;border-top:1px solid var(--line)}.github-connection a{display:inline-block;margin:.4rem 0;overflow-wrap:anywhere}@media(max-width:380px){.appbar{gap:0;padding-inline:.25rem}.appbar button{padding-inline:.4rem}.appbar b{font-size:1rem}}
