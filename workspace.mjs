@@ -2213,7 +2213,7 @@ function settings() {
   for(const item of data.personalMemory.items){
     const row=box(mem), edit=input(row,'Saved memory','textarea',item.text);edit.maxLength=500;
     el(row,'small','Updated '+new Date(item.updated).toLocaleDateString());
-    button(row,'Save memory edit',()=>{if(busy)throw Error('Finish the current response first.');const text=needed(edit);if(!memoryAllowed(text))throw Error('Use a non-sensitive detail up to 500 characters.');const target=data.personalMemory.items.find(x=>x.id===item.id);if(!target)return;const pref=preferenceCandidate(text);target.text=pref?.text||text;target.key=pref?.key||'manual:'+text.toLowerCase().replace(/\s+/g,' ');target.updated=Date.now();save();show('Settings');});
+    button(row,'Save memory edit',()=>{if(busy)throw Error('Finish the current response first.');const text=needed(edit);if(!memoryAllowed(text))throw Error('Use a non-sensitive detail up to 500 characters.');const target=data.personalMemory.items.find(x=>x.id===item.id);if(!target)return;const pref=preferenceCandidate(text);target.text=pref?.text||text;target.key=pref?.key||'manual:'+text.toLowerCase().replace(/\s+/g,' ');target.updated=Date.now();data.personalMemory.items=data.personalMemory.items.filter(x=>x.id===target.id||x.key!==target.key);save();show('Settings');});
     button(row,'Remove memory entry',()=>{if(busy)throw Error('Finish the current response first.');data.personalMemory.items=data.personalMemory.items.filter(x=>x.id!==item.id);save();show('Settings');});
   }
   button(mem,'Clear all personal memory',()=>{if(busy)throw Error('Finish the current response first.');if(confirm('Clear saved memory entries? Original chats remain.')){data.personalMemory.items=[];save();show('Settings');}});
