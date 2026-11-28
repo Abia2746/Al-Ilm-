@@ -315,15 +315,18 @@ export function studyRoute(prompt,previous,hasReference=false){
  if(/^(?:please\s+)?(?:(?:stop|end|exit|finish|pause)\s+(?:(?:the|this|my)\s+)?(?:study|tutoring|feynman)(?:\s+session|\s+mode)?|(?:normal|regular)\s+chat|(?:switch|return|go back)\s+to\s+(?:normal|regular)\s+chat|stop asking me questions|stop tutoring me|just answer(?: my question)?)[.!? ]*$/i.test(s))return previous?{action:'end'}:null;
  if(/^(?:resume|continue)\s+(?:my\s+|the\s+)?(?:study|tutoring|feynman)(?:\s+session)?[.!? ]*$/i.test(s)&&previous)return {action:'resume'};
  if(previous&&/\b(?:stop|no longer want|don.t want|do not want|turn off|disable)\b.{0,55}\b(?:feynman|socratic|study mode|tutoring)\b/i.test(s))return {action:'end'};
+ if(/^(?:please\s+)?(?:continue|start|teach me|quiz me|study)\s+without\s+(?:the |my |a )?(?:master sheet|sheet|notes|reference(?: material)?|document)[.!? ]*$/i.test(s)&&previous)return {action:'start',topic:previous.topic.replace(/\s+master sheet$/i,''),requiresReference:false,general:true,legal:!!previous.legal,firstArgument:false};
  const method=s.match(/\b(?:feynman|socratic)\s+(?:technique|method|learning|tutoring)\b/i);
  if(method&&!/^(?:what is|what's|define|explain the|advantages of|history of)\b/i.test(s)){
    const tail=s.slice(method.index+method[0].length);
-   const explicit=tail.match(/^\s*(?:on|for|with|to (?:learn|study)|:)\s+([^\n.!?]{1,240})/i);
+   const explicit=tail.match(/^\s*(?:on\s+|for\s+|with\s+|to\s+(?:(?:teach|tutor|test|quiz)\s+me\s+(?:(?:on|about|in)\s+)?|(?:learn|study|revise)\s+)|:\s*)([^\n.!?]{1,240})/i);
+   const leading=s.slice(0,method.index).match(/(?:^|\n)(?:please\s+)?(?:teach|tutor|quiz|test)\s+me\s+(?:(?:on|about|in)\s+)?(.{1,240}?)\s+(?:using|with|through|via)\s+(?:the\s+)?$/i);
    const named=s.match(/(?:^|\n)Topic:\s*([^\n]{1,240})/i);
    const sheet=/\b(?:master sheet|(?:my|the|supplied|attached)\s+(?:study\s+)?(?:notes|reference material|document|file|worksheet))\b/i.test(s);
    const subject=s.match(/\b(?:AQA\s+)?(?:A[- ]Level\s+)?(?:Law|Psychology|Sociology|Biology|Chemistry|Physics|Mathematics|History|Geography)\b/i);
-   const stated=(named?.[1]||explicit?.[1]||'').trim();
-   return {action:'start',topic:stated||(sheet&&subject?subject[0]+' master sheet':''),requiresReference:sheet,legal:/\blegal arguments?\b|\bA[- ]Level Law\b/i.test(s),firstArgument:/\bfirst (?:legal )?argument\b/i.test(s)};
+   const stated=(named?.[1]||explicit?.[1]||leading?.[1]||'').trim();
+   const general=/\bwithout\s+(?:(?:the|my|a|any)\s+)?(?:master sheet|sheet|notes|reference(?: material)?|document)\b/i.test(s);
+   return {action:'start',topic:stated||(subject?subject[0]+(sheet&&!general?' master sheet':''):''),requiresReference:sheet&&!general,general,legal:/\blegal arguments?\b|\bA[- ]Level Law\b/i.test(s),firstArgument:/\bfirst (?:legal )?argument\b/i.test(s)};
  }
  const start=s.match(/^(?:please\s+)?(?:quiz|test|tutor)\s+me\s+(?:on|about|in)\s+([^\n.!?]{1,240})[.!? ]*$/i);
  if(start)return {action:'start',topic:start[1].trim()};
@@ -359,7 +362,7 @@ export function studyStart(topic='',reference='',label='',options={}){
  if(!state.topic&&reference)state.topic=state.label?state.label.slice(0,240):'The supplied material';
  if(state.requiresReference&&!state.reference){
    state.question='Attach or paste the master sheet so I can quiz you on its actual content.';
-   return {state,blocks:[studyCard('reference','Master sheet needed',state.question+' I have recognised your study instructions; you do not need to repeat them.') ]};
+   return {state,blocks:[studyCard('reference','Master sheet not attached',state.question+' Or choose Continue without the sheet to study the topic using general knowledge. The general lesson cannot verify your exact sheet.') ]};
  }
  if(state.reference&&state.legal&&state.firstArgument){
    state.question='What is the legal issue in the first argument of your supplied material?';
