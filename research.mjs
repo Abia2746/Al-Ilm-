@@ -437,3 +437,52 @@ export function extractPythonReplacement(answer){
  if(code.length>5000||!/^def [A-Za-z_][A-Za-z0-9_]*\(/.test(code)||/\x60\x60\x60/.test(code))throw Error('Model did not return a bounded replacement function.');
  return code;
 }
+
+
+// Automatic scoped edit discovery. Paths and spans come from retrieved data, never
+// from a model's unverified file name or line number.
+const EDITABLE=/\.(?:py|mjs|js|jsx|ts|tsx|html|css|md|txt|json)$/i;
+export function automaticEditFiles(files,goal){
+ const text=String(goal).replace(/https?:\/\/\S+/g,'');
+ const words=new Set(text.toLowerCase().split(/[\s"'`(),;:!?]+/).map(w=>w.replace(/\.$/,'')));
+ const editable=files.filter(f=>f.size>0&&f.size<=250000&&EDITABLE.test(f.path)&&!/(?:^|\/)(?:node_modules|dist|build|vendor|generated|assets)(?:\/|$)|(?:lock\.json|\.min\.js)$/i.test(f.path));
+ const named=editable.filter(f=>words.has(f.path.toLowerCase()));
+ if(named.length>1)throw Error('This request explicitly names multiple files. Coordinated multi-file editing is not supported yet.');
+ if(named.length===1)return [{...named[0],explicit:true}];
+ return chooseRepositoryFiles(editable,text,4).map(f=>({...f,explicit:false}));
+}
+
+export function scopedEditRegion(source,goal,explicit=false){
+ if(typeof source!=='string'||!source.endsWith('\n')||source.includes('\r')||source.includes('\0')||source.length>250000)return null;
+ if(source.length<=900&&explicit)return {start:0,end:source.length,original:source,score:100};
+ const ignore=new Set('please can could would you my the this that fix change modify update improve edit repair refactor patch code source file files repository github website app function actual use using from with make want must should add remove replace preserve all existing tests test only behavior behaviour implement correct error bug'.split(' '));
+ const terms=[...new Set(String(goal).replace(/https?:\/\/\S+/g,'').replace(/[\w./-]+\.(?:py|mjs|js|jsx|ts|tsx|html|css|md|txt|json)\b/gi,'').toLowerCase().match(/[a-z_$][a-z0-9_$-]{2,}/g)||[])].filter(t=>!ignore.has(t));
+ if(!terms.length)return null;
+ const lines=source.slice(0,-1).split('\n').map(l=>l+'\n');
+ const offsets=[0];
+ for(const line of lines)offsets.push(offsets.at(-1)+line.length);
+ const weights=lines.map(l=>terms.reduce((n,t)=>n+(l.toLowerCase().includes(t)?(new RegExp('(?:^|[^a-z0-9_$])'+t.replace(/[$]/g,'\\$&')+'(?:$|[^a-z0-9_$])','i').test(l)?4:2):0),0));
+ let best=-1;
+ for(let i=0;i<weights.length;i++)if(weights[i]>(best<0?0:weights[best]))best=i;
+ if(best<0)return null;
+ if(source.length<=900)return {start:0,end:source.length,original:source,score:weights[best]+(explicit?100:0)};
+ // Include surrounding complete physical lines; never clip a source line.
+ let lo=best,hi=best+1;
+ if(lines[best].length>900)return null;
+ for(let distance=1;distance<=8;distance++){
+  if(lo>0&&offsets[hi]-offsets[lo-1]<=900)lo--;
+  if(hi<lines.length&&offsets[hi+1]-offsets[lo]<=900)hi++;
+ }
+ return {start:offsets[lo],end:offsets[hi],original:source.slice(offsets[lo],offsets[hi]),score:weights[best]+(explicit?100:0)};
+}
+export function applyScopedEdit(source,region,answer){
+ if(!region||!Number.isInteger(region.start)||!Number.isInteger(region.end)||region.start<0||region.end>source.length||region.end<=region.start||source.slice(region.start,region.end)!==region.original)throw Error('The source selection changed.');
+ const text=String(answer).trim();
+ const match=text.match(/^\x60\x60\x60[\w+#.-]{0,32}[^\S\r\n]*\r?\n([\s\S]+?)\r?\n\x60\x60\x60$/);
+ if(!match)throw Error('Model did not return exactly one complete fenced replacement.');
+ const replacement=match[1]+'\n';
+ if(replacement.length>3200||replacement.includes('\0')||replacement.includes('\r')||replacement.includes('\x60\x60\x60')||!replacement.trim()||replacement===region.original)throw Error('Model returned an invalid or unchanged replacement.');
+ const revised=source.slice(0,region.start)+replacement+source.slice(region.end);
+ if(revised.length>250000)throw Error('The proposed source exceeds the review limit.');
+ return revised;
+}
