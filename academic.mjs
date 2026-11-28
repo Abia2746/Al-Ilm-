@@ -308,3 +308,27 @@ export function keyedOptions(row) {
     return null;
   return { key, letters: matches.map((m) => m[1]) };
 }
+
+export function documentPassages(file, query, rank, max=700) {
+  const pages=file.kind==='pdf'?String(file.text).split('\f'):[String(file.text)];
+  const candidates=[];
+  for(const [i,page] of pages.entries()){
+    let section=file.kind==='pdf'?'Page '+((file.first||1)+i):'Text';
+    let chunk='';
+    const flush=()=>{if(chunk.trim())candidates.push({title:section,text:chunk.trim()});chunk='';};
+    for(const line of page.split(/\r?\n/)){
+      if(file.kind==='pptx'&&/^Slide \d+$/.test(line.trim())||file.kind==='xlsx'&&/^Sheet: .+/.test(line.trim())){flush();section=line.trim().slice(0,150);continue;}
+      for(let offset=0;offset<line.length;offset+=420){
+        const piece=line.slice(offset,offset+420);
+        if(chunk.length+piece.length+1>520)flush();
+        chunk+=(chunk?' ':'')+piece;
+      }
+    }
+    flush();
+  }
+  if(!candidates.length)return {quote:'',location:'No extracted text',matched:false};
+  const hits=rank(query,candidates);
+  const selected=hits[0];
+  const chosen=selected?{quote:selected.quote,location:selected.title,matched:true}:{quote:candidates[0].text,location:candidates[0].title,matched:false};
+  return {...chosen,quote:chosen.quote.slice(0,max)};
+}
