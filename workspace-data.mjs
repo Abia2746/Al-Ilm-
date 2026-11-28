@@ -264,7 +264,7 @@ export function personalMemory(raw) {
 export function preferenceCandidate(text) {
   const s=String(text).trim().replace(/[.!]$/,'');
   if(s.length>160||s.includes('\n'))return null;
-  const m=s.match(/^(?:i (?:prefer|like|want)|please (?:always|usually)|from now on(?:,)? (?:please )?)\s+(?:you to |answers (?:that are |to be )?|responses (?:that are |to be )?)?(concise|brief|short|detailed|thorough|step.by.step|structured|bullet.point|plain.language|simple.language|formal|professional)(?: (?:answers|responses|explanations|formatting|language|tone))?$/i);
+  const m=s.replace(/^Preferred response style: /i,'I prefer ').match(/^(?:i (?:prefer|like|want)|please (?:always|usually)|from now on(?:,)? (?:please )?)\s+(?:you to |answers (?:that are |to be )?|responses (?:that are |to be )?)?(concise|brief|short|detailed|thorough|step.by.step|structured|bullet.point|plain.language|simple.language|formal|professional)(?: (?:answers|responses|explanations|formatting|language|tone))?$/i);
   if(!m)return null;
   const value=m[1].toLowerCase().replace(/[ -]/g,'-');
   const key=/^(?:concise|brief|short|detailed|thorough)$/.test(value)?'answer-length':/^(?:formal|professional)$/.test(value)?'answer-tone':/language$/.test(value)?'answer-language':'answer-structure';
