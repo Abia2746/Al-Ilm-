@@ -46,3 +46,40 @@ test('Markdown keeps code fences literal and separates lists and headings',()=>{
  assert.deepEqual(markdownParts('# Title\n- Item\n```html\n<b>x</b>\n```'),[
  {tag:'h3',text:'Title'},{tag:'li',text:'Item'},{tag:'pre',text:'<b>x</b>'}]);
 });
+import {fresh,loadWorkspace,storageKey,calendarEvent} from './workspace-data.mjs';
+const storage=items=>({getItem:key=>items[key]??null});
+test('legacy memory and review history survive upgrade, edit, switch and reload',()=>{
+ const original={notes:['Keep'],cards:[{q:'Q',a:'A',known:4,missed:1}]};
+ const w=loadWorkspace(storage({'alilm-v1':JSON.stringify(original)}));
+ assert.equal(w.projects[0].cards[0].known,4);
+ w.projects[0].notes[0]='Edited';w.projects.push(fresh('Second'));w.selected=1;
+ const next=loadWorkspace(storage({[storageKey]:JSON.stringify(w)}));
+ assert.deepEqual(next.projects[1].notes,[]);assert.deepEqual(next.projects[0].notes,['Edited']);
+ next.projects[0].notes.splice(0,1);assert.deepEqual(loadWorkspace(storage({[storageKey]:JSON.stringify(next)})).projects[0].notes,[]);
+});
+test('invalid project selection fails explicitly',()=>assert.throws(()=>loadWorkspace(storage({[storageKey]:'{"selected":9,"projects":[]}'}))));
+test('calendar export uses UTC, unique ID, alarm and escaped user text',()=>{
+ const s=calendarEvent({id:'test',time:0,name:'Revise, then\nreview'},0);
+ assert.ok(s.includes('DTSTART:19700101T000000Z\r\n'));
+ assert.ok(s.includes('SUMMARY:Revise\\, then\\nreview\r\n'));assert.ok(s.includes('BEGIN:VALARM'));
+});
+import {searchWikipedia} from './research.mjs';
+import {readingSession,inertDocument} from './computer.mjs';
+test('public search sends only explicit terms and retains a revision citation',async()=>{
+ const result=await searchWikipedia('recall',async(url,options)=>{
+   assert.equal(new URL(url).searchParams.get('gsrsearch'),'recall');assert.equal(options.credentials,'omit');
+   return {ok:true,json:async()=>({query:{pages:[{title:'Memory',index:1,lastrevid:123,extract:'Source text.'}]}})};
+ });
+ assert.equal(result[0].url,'https://en.wikipedia.org/w/index.php?oldid=123');
+});
+test('reading session scope denies ungranted operations, inert text remains escaped',()=>{
+ const details={open:false},doc={body:{},querySelectorAll:()=>[details]};
+ const run=readingSession({contentDocument:doc},['Expand answers']);run('Expand answers');assert.equal(details.open,true);
+ assert.throws(()=>run('Read headings'));assert.throws(()=>run('Next screen'));
+ assert.ok(inertDocument('# Hi\nQ || <img src=x>').includes('&lt;img src=x&gt;'));
+});
+test('reads spaced AQA box identifiers and identifiers on their own line',()=>{
+ const result=indexPaper('0 1 . 2\nExplain duty of care. [4 marks]\n02\nDiscuss negligence. [6 marks]',
+ '01.2 Credit foreseeability.\n2 Credit duty.');
+ assert.deepEqual(result.map(r=>[r.id,r.marks,r.scheme]),[['01.2',4,'Credit foreseeability.'],['02',6,'Credit duty.']]);
+});

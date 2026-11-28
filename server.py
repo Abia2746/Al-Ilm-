@@ -17,7 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 STATIC = {'/': 'index.html', **{'/' + f: f for f in (
-    'index.html', 'markdown.mjs', 'engine.mjs', 'academic.mjs', 'workspace.mjs', 'style.css', 'analysis-worker.mjs')}}
+    'index.html', 'research.mjs', 'computer.mjs', 'workspace-data.mjs', 'markdown.mjs', 'engine.mjs', 'academic.mjs', 'workspace.mjs', 'style.css', 'analysis-worker.mjs')}}
 MODEL_URL = 'http://127.0.0.1:11434/api/'
 local_http = urllib.request.build_opener(urllib.request.ProxyHandler({}), type('NoRedirect', (urllib.request.HTTPRedirectHandler,), {'redirect_request': lambda *args: None})())
 

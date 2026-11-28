@@ -2,7 +2,10 @@
 export function sections(text) {
   const entries = [];
   let current;
-  for (const line of text.replace(/\r/g, '').split('\n')) {
+  // AQA boxed digits often emerge from a PDF text layer as "0 1 . 2".
+  const normalized=text.replace(/\r/g,'').replace(/^([ \t]*)(\d)[ \t]+(\d)(?=[ \t.])/gm,'$1$2$3')
+    .replace(/^([ \t]*(?:Q(?:uestion)?[ \t]+)?(?:0\d|\d{1,2}\s*\.\s*\d{1,2}))[ \t]*\n(?=[A-Za-z])/gmi,'$1 ');
+  for (const line of normalized.split('\n')) {
     const match = line.match(/^\s*(?:Question\s+|Q\s*)?(\d{1,2}(?:\s*\.\s*\d{1,2}|\s*\([a-z]\))?)(?:[.)](?=\s)|\s*[:–-])?\s+(.+?)\s*$/i);
     if (match && !/^marks?\b/i.test(match[2])) {
       current = {id:match[1].replace(/\s/g,''), text:match[2]};

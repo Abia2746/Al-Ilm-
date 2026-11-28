@@ -42,3 +42,26 @@ class ServerTests(unittest.TestCase):
     def test_remote_model_denied(self):
         with patch('server.ollama',side_effect=[{'models':[{'name':'alias'}]},{'remote_host':'remote.example'}]):
             with self.assertRaises(ValueError):generate({'messages':[{'role':'user','content':'x'}],'mode':'High'})
+
+class PrivateHTTPS(unittest.TestCase):
+    def test_private_session(self):
+        import base64
+        import ssl
+        import subprocess
+        import tempfile
+        from pathlib import Path
+        from server import private_server
+        with tempfile.TemporaryDirectory() as tmp:
+            key=str(Path(tmp)/'key.pem');cert=str(Path(tmp)/'cert.pem')
+            subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-subj','/CN=127.0.0.1',
+                '-addext','subjectAltName=IP:127.0.0.1','-days','1','-keyout',key,'-out',cert],check=True,capture_output=True)
+            server,pw=private_server('127.0.0.1',0,cert,key)
+            threading.Thread(target=server.serve_forever,daemon=True).start()
+            try:
+                url='https://127.0.0.1:'+str(server.server_port)
+                ctx=ssl.create_default_context(cafile=cert)
+                with self.assertRaises(HTTPError) as exc:urlopen(url,context=ctx)
+                self.assertEqual(exc.exception.code,401)
+                h={'Authorization':'Basic '+base64.b64encode(('alilm:'+pw).encode()).decode()}
+                with urlopen(Request(url,headers=h),context=ctx) as response:self.assertEqual(response.status,200)
+            finally:server.shutdown();server.server_close()

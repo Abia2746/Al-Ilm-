@@ -1,17 +1,13 @@
+import {searchWikipedia} from './research.mjs';
+import {readingSession,inertDocument} from './computer.mjs';
+import {fresh,storageKey as key,loadWorkspace,calendarEvent} from './workspace-data.mjs';
 import {generateLocal,modes,renderBlocks} from './engine.mjs';
 import {indexPaper,evidence,review,checkFindings} from './academic.mjs';
 
 const $=id=>document.getElementById(id), panel=$('panel'), status=$('status');
-const fresh=name=>({name,assistant:'',notes:[],cards:[],papers:[],sources:[],tasks:[],chat:[]});
-const key='alilm-workspace-v2';
 let data, active='Chat', serial=0, busy=false;
 try{
-  data=JSON.parse(localStorage.getItem(key)||'null');
-  if(!data){
-    const legacy=JSON.parse(localStorage.getItem('alilm-v1')||'{}');
-    const p=fresh('Personal');p.notes=legacy.notes||[];p.cards=legacy.cards||[];
-    data={selected:0,projects:[p]};
-  }
+  data=loadWorkspace(localStorage);
 }catch{status.textContent='Stored workspace could not be read. Reload after restoring storage access.';throw Error('Storage unavailable')}
 const project=()=>data.projects[data.selected];
 function save(){try{localStorage.setItem(key,JSON.stringify(data))}catch{status.textContent='Device storage is full or unavailable. Export the workspace before closing.'}}
@@ -113,7 +109,14 @@ function research(){
     for(const h of hits){const b=box(out);note(b,h.quote);el(b,'small',h.title+' · line '+h.line)}});
   button(panel,'Synthesise cited findings',async()=>{const query=needed(q),hits=evidence(query,p.sources);
     if(!hits.length)throw Error('No matching passages to cite.');await citedAnalysis('research',{query},hits,out)});
-  for(const src of p.sources){const d=el(panel,'details');el(d,'summary',src.title);note(d,src.text);button(d,'Remove source',()=>{p.sources.splice(p.sources.indexOf(src),1);save();show(active)})}
+  const online=el(panel,'details');el(online,'summary','Find public sources');el(online,'small','Search sends the terms you enter below to English Wikipedia. Pick individual extracts to save.');
+  const terms=input(online,'Wikipedia search terms','search'),matches=el(online,'div');
+  button(online,'Search Wikipedia',async()=>{const items=await searchWikipedia(needed(terms));matches.replaceChildren();
+    if(!items.length)note(matches,'No extracts found.');
+    for(const src of items){const b=box(matches);el(b,'strong',src.title);note(b,src.text);const link=el(b,'a','Read cited revision');link.href=src.url;link.target='_blank';link.rel='noreferrer';
+      button(b,'Save extract',()=>{if(!p.sources.some(s=>s.url===src.url))p.sources.push(src);save();if(p===project()&&active==='Source research')show(active)})}
+  });
+  for(const src of p.sources){const d=el(panel,'details');el(d,'summary',src.title);note(d,src.text);if(src.url){const link=el(d,'a','Read cited revision');link.href=src.url;link.rel='noreferrer';link.target='_blank'}button(d,'Remove source',()=>{p.sources.splice(p.sources.indexOf(src),1);save();show(active)})}
 }
 function tasks(){
   const p=project(),label=input(panel,'Task','text'),when=input(panel,'Due','datetime-local');
@@ -122,9 +125,7 @@ function tasks(){
   el(panel,'small','Due reminders appear while the workspace is open. Export to your calendar for device reminders.');
   for(const t of [...p.tasks].sort((a,b)=>a.time-b.time)){const b=box();el(b,'strong',t.name);note(b,(t.done?'Completed · ':'')+new Date(t.time).toLocaleString());
     button(b,t.done?'Reopen':'Complete',()=>{t.done=!t.done;delete t.alerted;save();show(active)});
-    button(b,'Export calendar event',()=>{const stamp=d=>new Date(d).toISOString().replace(/[-:]/g,'').replace(/\.\d{3}/,'');
-      const escape=s=>s.replace(/\\/g,'\\\\').replace(/\r?\n/g,'\\n').replace(/[,;]/g,c=>'\\'+c);
-      download('al-ilm-task.ics',['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Al-Ilm//Workspace//EN','BEGIN:VEVENT','UID:'+t.id+'@al-ilm.local','DTSTAMP:'+stamp(Date.now()),'DTSTART:'+stamp(t.time),'SUMMARY:'+escape(t.name),'BEGIN:VALARM','TRIGGER:PT0M','ACTION:DISPLAY','DESCRIPTION:Task due','END:VALARM','END:VEVENT','END:VCALENDAR'].join('\r\n')+'\r\n','text/calendar')});
+    button(b,'Export calendar event',()=>download('al-ilm-task.ics',calendarEvent(t),'text/calendar'));
   }
   const section=box();el(section,'h2','Scheduled study assistant');
   el(section,'small','Saves a copy of these project notes on the personal host until the job runs. The host must be running. Review the generated cards before adding them.');
@@ -226,6 +227,20 @@ function images(){
     const a=el(panel,'a','Download generated image');a.href=img.src;a.download='al-ilm-image.png';
   });
 }
+function readingPane(){
+  const text=input(panel,'Offline document text');el(panel,'small','Use # for headings or question || answer for recall items.');
+  const actions=['Read headings','Expand answers','Next screen'],checks=actions.map(action=>{
+    const field=input(panel,'Allow '+action.toLowerCase(),'checkbox');field.style.width='auto';return field});
+  const target=el(panel,'div');
+  button(panel,'Open scoped reading session',()=>{
+    const source=needed(text),permissions=actions.filter((_,i)=>checks[i].checked);target.replaceChildren();
+    const frame=el(target,'iframe');frame.title='Offline reading document';frame.sandbox='allow-same-origin';
+    frame.style.cssText='width:100%;height:40vh;border:1px solid var(--line)';frame.srcdoc=inertDocument(source);
+    const result=el(target,'p'),run=readingSession(frame,permissions);
+    for(const action of permissions)button(target,action,()=>{result.textContent=run(action)});
+    button(target,'Revoke session',()=>target.replaceChildren());
+  },true);
+}
 function settings(){
   const p=project(),f=input(panel,'Assistant instructions for this project','textarea',p.assistant);
   button(panel,'Save instructions',()=>{p.assistant=f.value;save()},true);
@@ -234,7 +249,7 @@ function settings(){
     localStorage.removeItem(key);localStorage.removeItem('alilm-v1');data={selected:0,projects:[fresh('Personal')]};save();projects();show('Chat')
   }});
 }
-const pages={'Chat':chat,'Past papers':papers,'Source research':research,'Active recall':study,'Notebook':notebook,'Tasks':tasks,'Data analysis':dataLab,'Voice':voice,'Images':images,'Artifacts':artifacts,'Settings':settings};
+const pages={'Chat':chat,'Past papers':papers,'Source research':research,'Active recall':study,'Notebook':notebook,'Tasks':tasks,'Data analysis':dataLab,'Reading pane':readingPane,'Voice':voice,'Images':images,'Artifacts':artifacts,'Settings':settings};
 function show(name){leaveView();leaveView=()=>{};active=name;panel.replaceChildren();status.textContent='';$('title').textContent=name;
   document.querySelectorAll('nav button').forEach(n=>n.setAttribute('aria-current',n.textContent===name?'page':'false'));pages[name]();remind()}
 function projects(){const select=$('project');select.replaceChildren();data.projects.forEach((p,i)=>{el(select,'option',p.name).value=i});select.value=data.selected}
