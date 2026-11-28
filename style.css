@@ -550,3 +550,17 @@ body:has(.welcome):not(.using-tool) .welcome {
 #fresh-chat {
   font-size: 0.88rem;
 }
+
+
+/* Conversation code cards: safe text, horizontal scroll, accessible actions. */
+.code-card { border:1px solid #41444d; border-radius:12px; margin:1rem 0; overflow:hidden; background:#17191e; color:#e8eaf0; min-width:0; max-width:100%; }
+.code-toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:8px 12px; background:#252830; font-size:.78rem; color:#c5cad5; }
+.code-toolbar > span { flex:1; overflow-wrap:anywhere; }
+.code-card .code-toolbar button { color:#e8eaf0; border:1px solid #4d5360; padding:5px 9px; border-radius:7px; min-height:32px; }
+.code-toolbar button:focus-visible { outline:2px solid #a5c7ff; outline-offset:2px; }
+.code-card pre { margin:0; padding:16px; overflow-x:auto; white-space:pre; overflow-wrap:normal; tab-size:4; font:13px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace; }
+.code-card pre code { white-space:inherit; background:transparent; color:inherit; padding:0; font:inherit; }
+.code-card .syntax-keyword { color:#c5a3ff; }
+.code-card .syntax-string { color:#a6d8a7; }
+.code-card .syntax-number { color:#f1bf87; }
+.code-card .syntax-comment { color:#a2acbd; }
