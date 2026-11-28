@@ -41,6 +41,8 @@ def resumable_connection(session, payload, call=connection_action, now=time.time
                 old = session.get(STATE, {})
                 if old.get("expires", 0) > current and len(_SESSIONS) < MAX_SESSIONS:
                     cached = copy.deepcopy(old)
+            if cached is None and payload.get("action") == "start" and len(_SESSIONS) >= MAX_SESSIONS:
+                raise ValueError("Connection capacity reached. Try again after an existing session expires.")
             session["_alilm_resume_key"] = key
             if cached is not None:
                 session[STATE] = copy.deepcopy(cached)
