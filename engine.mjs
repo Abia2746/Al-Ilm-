@@ -310,6 +310,60 @@ export function normalizeChatInput(value){
    return decoded;
  }catch{return text;}
 }
+// Recognise structured study material independently of any instruction in it.
+export function studyDocument(value,force=false){
+ const raw=normalizeChatInput(value).trim();
+ if(raw.length<100||raw.length>100000)return null;
+ const lines=raw.split(/\r?\n/);
+ const headings=lines.filter(l=>/^\s*#{1,4}\s+\S/.test(l));
+ const bullets=lines.filter(l=>/^\s*\\?[-*]\s+\S/.test(l));
+ if(!force&&!(headings.length>=2&&bullets.length>=4&&/\b(?:master sheet|revision|recall|study notes|summary sheet)\b/i.test(lines.slice(0,5).join(' '))))return null;
+ const clean=v=>v.replace(/^\s*#{1,6}\s+/,'').replace(/\*\*/g,'').trim().slice(0,180);
+ const title=clean(headings[0]||'Study material');
+ let parent='',section=null;const sections=[];
+ const flush=()=>{if(section&&section.lines.join('\n').trim())sections.push({title:section.title,text:section.lines.join('\n').trim()});section=null;};
+ for(const line of lines){
+   const h=line.match(/^\s*(#{1,4})\s+(.+)$/);
+   const name=h?clean(line):'';
+   if(h&&h[1].length===1&&name!==title){
+     flush();parent=name;
+     if(/pure economic loss/i.test(name))section={title:parent,lines:[]};
+     continue;
+   }
+   if(h&&h[1].length===2){
+     if(section&&section.title===parent&&section.lines.length===0){section.title=parent+' · '+name;continue;}
+     flush();section={title:[parent,name].filter(Boolean).join(' · ').slice(0,240),lines:[]};continue;
+   }
+   if(h&&name===title)continue;
+   if(section)section.lines.push(line);
+ }
+ flush();
+ // Preserve all source content, including document introductions. No generated facts.
+ if(!sections.length)sections.push({title,text:raw});
+ const parts=[];
+ for(const entry of sections){
+   let remaining=entry.text;let n=1;
+   while(remaining.length){
+     let end=Math.min(remaining.length,1100);
+     if(end<remaining.length){const cut=remaining.lastIndexOf('\n',end);if(cut>200)end=cut+1;}
+     parts.push({title:entry.title+(n>1?' · continued '+n:''),text:remaining.slice(0,end)});
+     remaining=remaining.slice(end);n++;
+   }
+ }
+ return {title,raw,sections,parts};
+}
+export function studyDocumentState(doc,part=0){
+ if(!doc?.parts?.length)throw Error('Missing study material.');
+ const index=Math.max(0,Math.min(part,doc.parts.length-1));
+ const item=doc.parts[index];
+ const initial=studyStart(item.title,item.text.slice(0,900),doc.title+' · section '+(index+1)+' of '+doc.parts.length,{requiresReference:true,legal:/\b(?:law|OLA|legal)\b/i.test(doc.title),firstArgument:false});
+ initial.state.documentIndex=index;
+ initial.state.documentTotal=doc.parts.length;
+ initial.state.documentTitle=doc.title;
+ initial.state.question='Without looking at your notes, explain the key legal or subject principle in '+item.title+'. What would you recall first?';
+ initial.blocks=[studyCard('summary','Study material received',doc.sections.length+' sections identified. I’ll use your supplied content rather than ask you to paste it again.'),studyCard('question','Section '+(index+1)+' of '+doc.parts.length,initial.state.question)];
+ return initial;
+}
 export function studyRoute(prompt,previous,hasReference=false){
  const s=normalizeChatInput(prompt).trim();
  if(/^(?:please\s+)?(?:(?:stop|end|exit|finish|pause)\s+(?:(?:the|this|my)\s+)?(?:study|tutoring|feynman)(?:\s+session|\s+mode)?|(?:normal|regular)\s+chat|(?:switch|return|go back)\s+to\s+(?:normal|regular)\s+chat|stop asking me questions|stop tutoring me|just answer(?: my question)?)[.!? ]*$/i.test(s))return previous?{action:'end'}:null;
@@ -336,6 +390,8 @@ export function studyRoute(prompt,previous,hasReference=false){
  // Missing source is not a conversational lock. Only a newly supplied
  // reference or explicit study control continues a waiting session.
  if(previous.requiresReference&&!previous.reference&&hasReference)return {action:'reference'};
+ if(Number.isInteger(previous.documentIndex)&&/^(?:next section|next argument|next part|move on)[.!? ]*$/i.test(command))return {action:'next-section'};
+ if(Number.isInteger(previous.documentIndex)&&/^(?:previous section|previous argument|previous part)[.!? ]*$/i.test(command))return {action:'previous-section'};
  const summary=/^(?:(?:give|make|write|create|generate)\s+(?:me\s+)?(?:a\s+)?(?:short\s+)?summary|summari[sz]e)(?:\s+(?:this|it|the topic|my answer|what we covered|the lesson|the notes))?[.!? ]*$/i.test(command);
  const questions=/^(?:generate|create|give me|ask me)\s+(?:some\s+|\d{1,2}\s+)?(?:practice |revision |test )?questions(?:\s+(?:on this|about this|on the topic))?[.!? ]*$/i.test(command);
  if(summary)return {action:'summary'};
