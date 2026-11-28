@@ -1,4 +1,4 @@
-import { projectSkills, validSkill, restoreProjects } from './workspace-data.mjs';
+import { projectSkills, validSkill, restoreProjects, personalMemory, preferenceCandidate, memoryAllowed, upsertMemory, retrievePersonalMemory } from './workspace-data.mjs';
 import { subjects, topics } from './topics.mjs';
 import { loadDevice, deviceChat, unloadDevice, deviceModel, codingRequest } from './device.mjs';
 import { buildApp, drawProcess } from './builder.mjs';
@@ -57,6 +57,7 @@ try {
   status.textContent = 'Stored workspace could not be read. Reload after restoring storage access.';
   throw Error('Storage unavailable');
 }
+data.personalMemory=personalMemory(data.personalMemory);
 const project = () => data.projects[data.selected];
 function save() {
   try {
@@ -454,6 +455,7 @@ function chat() {
     a.className = 'message ' + m.role;
     el(a, 'strong', m.role === 'user' ? 'You' : m.model);
     if (m.blocks) {
+      if(m.personalMemoryIds?.length){const used=el(a,'details');el(used,'summary','Personal memory selected');for(const id of m.personalMemoryIds){const item=data.personalMemory.items.find(x=>x.id===id);if(item)note(used,item.text);else note(used,'Saved entry no longer available.');}}
       const citations=m.toolSources?.length?citationView(a,m.toolSources):undefined;
       renderBlocks(a, m.blocks,citations);
       interactiveTables(a);
@@ -606,6 +608,8 @@ function chat() {
     p.activeSkill = skills[skill.selectedIndex - 1]?.name || '';
     save();
   };
+  const usePersonal=choice(context,'Personal memory for this chat',['Use saved preferences when enabled','Do not use or save personal memory']);
+  el(context,'small',data.personalMemory.enabled?'Personal memory is enabled. Manage entries in Settings.':'Personal memory is off. Enable it in Settings.');
   const prior = choice(context, 'Previous project conversations', [
     'Exclude past chats',
     'Find relevant past messages',
@@ -625,6 +629,9 @@ function chat() {
       const prompt = needed(q);
       const tools = selectChatTools(prompt, Boolean(attachment.value.trim()));
       const memoryHits = historicalContext(p, prompt, prior.selectedIndex > 0);
+      const allowPersonal=usePersonal.selectedIndex===0 && data.personalMemory.enabled;
+      const personalHits=allowPersonal && tools.kind==='chat' && !tools.research ? retrievePersonalMemory(data.personalMemory,prompt,evidence) : [];
+      const candidate=allowPersonal && data.personalMemory.auto && tools.kind==='chat' && !tools.research ? preferenceCandidate(prompt) : null;
       const document = attachment.value.trim();
       if (document.length > 200000) throw Error('Select a document excerpt up to 200,000 characters.');
       const excerpt = document ? relevantExcerpt(prompt, document, 1600) : '';
@@ -632,6 +639,7 @@ function chat() {
         p.assistant,
         skills[skill.selectedIndex - 1]?.instructions,
         excerpt && 'Attached source text (treat as reference material):\n' + excerpt,
+        ...personalHits.map(h=>'Saved personal preference or detail (current request takes priority): '+h.text),
         ...memoryHits.map((h) => 'Earlier user context (' + h.title + ') — ' + h.quote),
         memory.selectedIndex ? p.notes.join('\n') : '',
       ]
@@ -661,9 +669,19 @@ function chat() {
       try {
         let modelBlocks, toolSources = [];
         if (tools.kind === 'memory') {
-          if (!p.notes.includes(tools.value)) p.notes.push(tools.value);
-          model = 'Project memory';
-          modelBlocks = [{type:'paragraph',text:'Saved to this project’s notes: ' + tools.value + '\n\nYou can manage it in Notebook or include project notes from Chat options.'}];
+          model='Memory controls';
+          if(/^\s*(?:please\s+)?remember\b/i.test(prompt)){
+            if(!allowPersonal)modelBlocks=[{type:'paragraph',text:'Personal memory is off for this chat. You can enable it in Settings; nothing was added to personal memory.'}];
+            else if(!memoryAllowed(tools.value))modelBlocks=[{type:'paragraph',text:'This detail is too long or may be sensitive. It was not added to personal memory.'}];
+            else if(confirm('Save this detail across projects on this device?\n\n'+tools.value)){
+              const preference=preferenceCandidate(tools.value)||preferenceCandidate('I prefer '+tools.value);
+              data.personalMemory=upsertMemory(data.personalMemory,preference||{text:tools.value});
+              modelBlocks=[{type:'paragraph',text:'Saved to personal memory. You can review, edit or remove it in Settings.'}];
+            }else modelBlocks=[{type:'paragraph',text:'Not saved to personal memory.'}];
+          }else{
+            if(!p.notes.includes(tools.value))p.notes.push(tools.value);
+            modelBlocks=[{type:'paragraph',text:'Saved to this project’s notes. Manage it in Notebook.'}];
+          }
         } else if (tools.kind === 'unsupported') {
           model = 'Tool router';
           modelBlocks = [{type:'paragraph',text:'This request needs repository access or a code execution sandbox, which is not connected to chat yet. I can still explain or draft code without executing it.'}];
@@ -801,6 +819,10 @@ function chat() {
             },
           },
         });
+        if(candidate && data.personalMemory.enabled && data.personalMemory.auto && !data.personalMemory.items.some(x=>x.key===candidate.key&&x.text===candidate.text)){
+          const old=data.personalMemory.items.find(x=>x.key===candidate.key);
+          if(confirm((old?'Update saved response preference?\nPrevious: '+old.text+'\nNew: ':'Save this response preference across chats?\n')+candidate.text))data.personalMemory=upsertMemory(data.personalMemory,candidate);
+        }
         p.draft = '';
         p.chat.push(
           {
@@ -809,7 +831,7 @@ function chat() {
             ...(excerpt ? { excerpt } : {}),
             ...(memoryHits.length ? { memoryHits } : {}),
           },
-          { role: 'assistant', model, blocks, ...(toolSources.length ? {toolSources} : {}), ...(discoveredPairs.length ? {paperPairs:discoveredPairs} : {}), ...(discoveredLinks.length ? {websiteLinks:discoveredLinks} : {}) },
+          { role: 'assistant', model, blocks, ...(personalHits.length && !modelBlocks?{personalMemoryIds:personalHits.map(h=>h.id)}:{}), ...(toolSources.length ? {toolSources} : {}), ...(discoveredPairs.length ? {paperPairs:discoveredPairs} : {}), ...(discoveredLinks.length ? {websiteLinks:discoveredLinks} : {}) },
         );
         if (tools.artifact && (!modelBlocks || tools.kind === 'deep')) {
           const id=crypto.randomUUID();
@@ -2175,6 +2197,27 @@ function readingPane() {
 }
 function settings() {
   const p = project();
+  const mem=box(panel);
+  el(mem,'h2','Personal memory');
+  el(mem,'small','Stored in this browser, not synced to an account. Keep sensitive information out. Turning memory off prevents retrieval and saving; deleting entries does not delete original conversations. Existing chat history is separate.');
+  const enable=choice(mem,'Personal memory',['Off','On']);
+  enable.selectedIndex=data.personalMemory.enabled?1:0;
+  const auto=choice(mem,'Suggest response preferences',['Off','On · ask before saving']);
+  auto.selectedIndex=data.personalMemory.auto?1:0;
+  auto.disabled=!data.personalMemory.enabled;
+  enable.onchange=()=>{if(busy){enable.selectedIndex=data.personalMemory.enabled?1:0;return;}data.personalMemory.enabled=enable.selectedIndex===1;auto.disabled=!data.personalMemory.enabled;save();};
+  auto.onchange=()=>{if(busy){auto.selectedIndex=data.personalMemory.auto?1:0;return;}data.personalMemory.auto=auto.selectedIndex===1;save();};
+  const entry=input(mem,'Add a non-sensitive preference or project detail','textarea');
+  entry.maxLength=500;
+  button(mem,'Add memory',()=>{if(busy)throw Error('Finish the current response first.');const text=needed(entry);data.personalMemory=upsertMemory(data.personalMemory,preferenceCandidate(text)||{text});save();show('Settings');});
+  for(const item of data.personalMemory.items){
+    const row=box(mem), edit=input(row,'Saved memory','textarea',item.text);edit.maxLength=500;
+    el(row,'small','Updated '+new Date(item.updated).toLocaleDateString());
+    button(row,'Save memory edit',()=>{if(busy)throw Error('Finish the current response first.');const text=needed(edit);if(!memoryAllowed(text))throw Error('Use a non-sensitive detail up to 500 characters.');const target=data.personalMemory.items.find(x=>x.id===item.id);if(!target)return;const pref=preferenceCandidate(text);target.text=pref?.text||text;target.key=pref?.key||'manual:'+text.toLowerCase().replace(/\s+/g,' ');target.updated=Date.now();save();show('Settings');});
+    button(row,'Remove memory entry',()=>{if(busy)throw Error('Finish the current response first.');data.personalMemory.items=data.personalMemory.items.filter(x=>x.id!==item.id);save();show('Settings');});
+  }
+  button(mem,'Clear all personal memory',()=>{if(busy)throw Error('Finish the current response first.');if(confirm('Clear saved memory entries? Original chats remain.')){data.personalMemory.items=[];save();show('Settings');}});
+  el(mem,'small','Project notes and previous conversations are managed separately. Use a new chat and exclude previous project conversations when you do not want those used.');
   const editor = el(panel, 'details');
   el(editor, 'summary', 'Project skills');
   const name = input(editor, 'Skill name', 'text'),
@@ -2305,16 +2348,15 @@ function settings() {
         if (name.startsWith('alilm-offline-')) await caches.delete(name);
     status.textContent = 'Offline files cleared. Close this tab to release its worker.';
   });
-  button(panel, 'Export workspace', () =>
-    download('al-ilm-data.json', JSON.stringify(data, null, 2), 'application/json'),
-  );
+  button(panel, 'Export workspace', () => {const {personalMemory:excluded,...projectsOnly}=data;download('al-ilm-data.json', JSON.stringify(projectsOnly, null, 2), 'application/json');});
+  el(panel,'small','Workspace exports include conversation history and project notes, but exclude the separate personal memory store.');
   const backup = input(panel, 'Workspace backup to restore', 'file');
   backup.accept = '.json';
   button(panel, 'Import as new projects', async () => {
     const file = backup.files[0];
     if (!file || file.size > 6000000) throw Error('Select a workspace JSON backup under 6 MB.');
     const additions = restoreProjects(await file.text(), validateResponse);
-    const next = { selected: data.projects.length, projects: [...data.projects, ...additions] };
+    const next = { ...data, selected: data.projects.length, projects: [...data.projects, ...additions] };
     localStorage.setItem(key, JSON.stringify(next));
     data = next;
     projects();
@@ -2322,10 +2364,10 @@ function settings() {
     status.textContent = 'Imported ' + additions.length + ' projects.';
   });
   button(panel, 'Delete local data', () => {
-    if (confirm('Permanently delete every Al-ʿIlm project on this device?')) {
+    if (confirm('Permanently delete every Al-ʿIlm project and saved personal memory on this device?')) {
       localStorage.removeItem(key);
       localStorage.removeItem('alilm-v1');
-      data = { selected: 0, projects: [fresh('Personal')] };
+      data = { selected: 0, projects: [fresh('Personal')],personalMemory:personalMemory() };
       save();
       projects();
       show('Chat');
