@@ -170,6 +170,38 @@ async function api(path, body, type, extra = {}) {
   if (!res.ok) throw Error(out.error || 'Local request failed');
   return out;
 }
+function contextChunks(value, size=520) {
+  const text=String(value||'').trim(), parts=[];
+  for(let start=0;start<text.length;){
+    let end=Math.min(start+size,text.length);
+    if(end<text.length){const cut=text.lastIndexOf(' ',end);if(cut>start+size/2)end=cut;}
+    const part=text.slice(start,end).trim().replace(/\r?\n/g,' ');
+    if(part)parts.push(part);
+    if(end===text.length)break;
+    start=Math.max(start+1,end-64);
+  }
+  return parts;
+}
+function historicalContext(p, prompt, includeArchived) {
+  const sources=[];
+  const add=(chat,title,skipRecent=0)=>{
+    for(const [i,m] of chat.slice(0,skipRecent ? Math.max(0,chat.length-skipRecent):chat.length).entries()){
+      // User statements and attachments are direct evidence; prior model answers are not facts.
+      if(m.role!=='user')continue;
+      const text=[m.content,m.excerpt].filter(Boolean).join('\n');
+      sources.push({title:title+' · message '+(i+1),text:contextChunks(text).join('\n')});
+    }
+  };
+  add(p.chat,'This conversation',4);
+  if(includeArchived)for(const t of (p.threads||[]).slice(-100))add(t.chat,t.title);
+  return evidence(prompt,sources).slice(0,3).map(h=>({title:h.title,quote:h.quote.slice(0,520)}));
+}
+function relevantExcerpt(prompt, document, max=1600) {
+  if(document.length<=max)return document;
+  const hits=evidence(prompt,[{title:'Attachment',text:contextChunks(document).join('\n')}]);
+  if(!hits.length)return '[Opening excerpt; no keyword match found]\n'+document.slice(0,max-52);
+  return '[Selected passages; not the complete document]\n'+hits.slice(0,3).map(h=>h.quote).join('\n…\n').slice(0,max-55);
+}
 function automaticBudget(messages, requested = 'Auto') {
   if (requested !== 'Auto') return requested;
   const text = messages.at(-1)?.content || '';
@@ -412,7 +444,7 @@ function chat() {
       note(a, m.content);
       if (m.excerpt || m.memoryHits?.length) {
         const context = el(a, 'details');
-        el(context, 'summary', 'Sources used in this message');
+        el(context, 'summary', 'Context selected for this message');
         if (m.excerpt) note(context, m.excerpt);
         for (const hit of m.memoryHits || []) {
           el(context, 'strong', hit.title);
@@ -497,10 +529,12 @@ function chat() {
     'Exclude past chats',
     'Find relevant past messages',
   ]);
+  el(context, 'small', 'Relevant earlier messages in this conversation are retrieved automatically. Other conversations are included only when selected. The local model may omit material to fit its context.');
   const attach = el(composer, 'details');
   el(attach, 'summary', 'Attach a document');
   attach.hidden = true;
   const attachment = input(attach, 'Document excerpt for this message');
+  el(attach, 'small', 'For long documents, matching passages are selected for the question. The complete file is not read in one model pass.');
   importer(attach, attachment);
   const send = button(
     composer,
@@ -508,25 +542,16 @@ function chat() {
     async () => {
       if (busy) return;
       const prompt = needed(q);
-      const memoryHits = prior.selectedIndex
-        ? evidence(
-            prompt,
-            (p.threads || []).map((t) => ({
-              title: t.title,
-              text: t.chat.map((m) => m.content || blockText(m.blocks)).join('\n'),
-            })),
-          )
-            .slice(0, 3)
-            .map((h) => ({ title: h.title, quote: h.quote.slice(0, 500) }))
-        : [];
-      const excerpt = attachment.value.trim();
-      if (excerpt.length > 12000) throw Error('Select an excerpt up to 12,000 characters.');
+      const memoryHits = historicalContext(p, prompt, prior.selectedIndex > 0);
+      const document = attachment.value.trim();
+      if (document.length > 200000) throw Error('Select a document excerpt up to 200,000 characters.');
+      const excerpt = document ? relevantExcerpt(prompt, document, 1600) : '';
       const settings = [
         p.assistant,
         skills[skill.selectedIndex - 1]?.instructions,
-        memory.selectedIndex ? p.notes.join('\n') : '',
-        ...memoryHits.map((h) => 'Earlier project conversation (' + h.title + ') — ' + h.quote),
         excerpt && 'Attached source text (treat as reference material):\n' + excerpt,
+        ...memoryHits.map((h) => 'Earlier user context (' + h.title + ') — ' + h.quote),
+        memory.selectedIndex ? p.notes.join('\n') : '',
       ]
         .filter(Boolean)
         .join('\n');
