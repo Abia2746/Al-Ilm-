@@ -1,7 +1,6 @@
 """Personal loopback server. Run on the computer holding the local model."""
-import io
+import base64
 import json
-import re
 import subprocess
 import urllib.error
 import urllib.request
@@ -83,7 +82,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403)
         try:
             size = int(self.headers.get('Content-Length', '-1'))
-            if not 0 < size <= (8_000_000 if self.path == '/api/pdf' else 200_000):
+            if not 0 < size <= (11_000_000 if self.path == '/api/vision' else 8_000_000 if self.path in ('/api/pdf','/api/ocr') else 200_000):
                 return self.send_error(413)
             data = self.rfile.read(size)
             if self.path == '/api/pdf':
@@ -95,12 +94,25 @@ class Handler(BaseHTTPRequestHandler):
                 result = {'text':proc.stdout[:2_000_000].decode('utf-8','replace')}
                 if not result['text'].strip():
                     raise ValueError('No text layer found. Paste an authorised transcript.')
+            elif self.path == '/api/ocr':
+                from media import ocr
+                result = {'text':ocr(data)}
+            elif self.path == '/api/vision':
+                from media import visual_chat
+                payload=json.loads(data)
+                turns=payload['messages']
+                if not isinstance(turns,list) or not 1 <= len(turns) <= 20 or any(
+                    not isinstance(m,dict) or m.get('role') not in ('user','assistant') or
+                    not isinstance(m.get('content'),str) or len(m['content'])>20000 for m in turns):
+                    raise ValueError('Invalid visual conversation')
+                result=visual_chat(base64.b64decode(payload['image'],validate=True),
+                                   [{'role':m['role'],'content':m['content']} for m in turns], models(),ollama)
             elif self.path == '/api/chat':
                 result = generate(json.loads(data))
             else:
                 return self.send_error(404)
             self.send_data(200,json.dumps(result).encode(),'application/json')
-        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        except (OSError, ValueError, TypeError, KeyError, ImportError, subprocess.SubprocessError) as exc:
             msg = str(exc) if isinstance(exc, ValueError) else 'Local service unavailable. Check Ollama or pdftotext on the host.'
             self.send_data(400,json.dumps({'error':msg}).encode(),'application/json')
 

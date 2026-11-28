@@ -138,6 +138,25 @@ function artifacts(){
     download('recall-app.html','<!doctype html>'+doc.documentElement.outerHTML,'text/html');
   });
 }
+function images(){
+  const p=project(),upload=input(panel,'Image on this device','file');upload.accept='image/png,image/jpeg,image/webp';
+  const preview=el(panel,'img');preview.alt='Selected image';preview.hidden=true;
+  const transcript=input(panel,'Extracted text'),query=input(panel,'Question about the image'),history=el(panel,'div');
+  let image='',turns=[],version=0;
+  upload.onchange=async()=>{const epoch=++version,file=upload.files[0];image='';preview.hidden=true;turns=[];history.replaceChildren();transcript.value='';
+    if(!file)return;if(file.size>8000000){status.textContent='Choose an image under 8 MB.';return}
+    const reader=new FileReader();reader.onerror=()=>status.textContent='Image could not be read.';
+    reader.onload=()=>{if(epoch!==version)return;image=reader.result.split(',')[1];preview.src=reader.result;preview.hidden=false};reader.readAsDataURL(file)
+  };
+  button(panel,'Extract English text',async()=>{const epoch=version;if(!image)throw Error('Select an image first.');
+    const out=await api('ocr',upload.files[0],upload.files[0].type);if(epoch===version)transcript.value=out.text},true);
+  button(panel,'Save text as note',()=>{p.notes.push(needed(transcript));save()});
+  button(panel,'Ask local vision model',async()=>{if(!image)throw Error('Select an image first.');const epoch=version;
+    const prompt=needed(query),messages=[...turns.slice(-18),{role:'user',content:prompt}];
+    const out=await api('vision',JSON.stringify({image,messages}),'application/json');
+    if(epoch!==version)return;turns=[...messages,{role:'assistant',content:out.text}];note(history,prompt);el(history,'strong',out.model);note(history,out.text);query.value='';
+  });
+}
 function settings(){
   const p=project(),f=input(panel,'Assistant instructions for this project','textarea',p.assistant);
   button(panel,'Save instructions',()=>{p.assistant=f.value;save()},true);
@@ -146,7 +165,7 @@ function settings(){
     localStorage.removeItem(key);localStorage.removeItem('alilm-v1');data={selected:0,projects:[fresh('Personal')]};save();projects();show('Chat')
   }});
 }
-const pages={'Chat':chat,'Past papers':papers,'Source research':research,'Active recall':study,'Notebook':notebook,'Tasks':tasks,'Data analysis':dataLab,'Artifacts':artifacts,'Settings':settings};
+const pages={'Chat':chat,'Past papers':papers,'Source research':research,'Active recall':study,'Notebook':notebook,'Tasks':tasks,'Data analysis':dataLab,'Images':images,'Artifacts':artifacts,'Settings':settings};
 function show(name){active=name;panel.replaceChildren();status.textContent='';$('title').textContent=name;
   document.querySelectorAll('nav button').forEach(n=>n.setAttribute('aria-current',n.textContent===name?'page':'false'));pages[name]();remind()}
 function projects(){const select=$('project');select.replaceChildren();data.projects.forEach((p,i)=>{el(select,'option',p.name).value=i});select.value=data.selected}
