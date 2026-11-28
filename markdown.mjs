@@ -1,7 +1,8 @@
 // A deliberately small Markdown grammar. No raw HTML or external resources.
-export function markdownParts(text) {
+export function markdownParts(text, codeMetadata = false) {
   const parts = [];
-  let code = null;
+  let code = null, language = '';
+  const codePart = (closed) => ({tag: 'pre', text: code.join('\n'), ...(codeMetadata ? {language, closed} : {})});
   const lines = text.split(/\r?\n/),
     cells = (line) =>
       line
@@ -11,12 +12,12 @@ export function markdownParts(text) {
         .map((s) => s.trim());
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (/^\s*```/.test(line)) {
-      if (code === null) code = [];
-      else {
-        parts.push({ tag: 'pre', text: code.join('\n') });
-        code = null;
-      }
+    if (code === null && /^\s*```/.test(line)) {
+      language = (line.trim().slice(3).trim().match(/^[\w+#.-]{1,32}/)?.[0] || '').toLowerCase();
+      code = [];
+    } else if (code !== null && /^\s*```\s*$/.test(line)) {
+      parts.push(codePart(true));
+      code = null;
     } else if (code !== null) code.push(line);
     else if (
       line.includes('|') &&
@@ -37,7 +38,7 @@ export function markdownParts(text) {
     else if (/^[-*] /.test(line)) parts.push({ tag: 'li', text: line.slice(2) });
     else if (line) parts.push({ tag: 'p', text: line });
   }
-  if (code !== null) parts.push({ tag: 'pre', text: code.join('\n') });
+  if (code !== null) parts.push(codePart(false));
   return parts;
 }
 // Parse a bounded subset of TeX. Unknown notation stays visible in its original form.
@@ -119,10 +120,42 @@ function mathElement(doc, [tag, ...children]) {
   return element;
 }
 
+export function codeTokens(text,language) {
+  if(!/^(python|py|javascript|js|typescript|ts|jsx|tsx|java|c|cpp|csharp|cs|go|rust|rb|ruby|sh|bash|sql|json|css|html|xml|yaml|yml)$/.test(language)||text.length>30000)return [{kind:'plain',text}];
+  const pattern=/(\/\*[\s\S]*?\*\/|\/\/[^\n]*|#[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\b(?:const|let|var|function|async|await|return|if|else|for|while|class|import|from|export|def|print|try|except|catch|finally|raise|throw|new|public|private|static|true|false|null|None|True|False|SELECT|FROM|WHERE|JOIN|CREATE|INSERT|UPDATE|DELETE|AND|OR|fn|struct|impl|package|func)\b|\b\d+(?:\.\d+)?\b)/g;
+  const parts=[];let at=0;
+  for(const match of text.matchAll(pattern)){
+    const t=match[0],i=match.index;
+    if(i>at)parts.push({kind:'plain',text:text.slice(at,i)});
+    parts.push({kind:/^(?:\/[/*]|#)/.test(t)?'comment':/^['"]/.test(t)?'string':/^\d/.test(t)?'number':'keyword',text:t});
+    at=i+t.length;
+  }
+  if(at<text.length)parts.push({kind:'plain',text:text.slice(at)});
+  return parts;
+}
+export function codeFilename(language,index=1){
+  const ext={python:'py',py:'py',javascript:'js',js:'js',typescript:'ts',ts:'ts',jsx:'jsx',tsx:'tsx',html:'html',css:'css',json:'json',sql:'sql',sh:'sh',bash:'sh',java:'java',cpp:'cpp',c:'c',csharp:'cs',cs:'cs',go:'go',rust:'rs',ruby:'rb',yaml:'yaml',yml:'yaml',xml:'xml'};
+  return 'snippet-'+index+'.'+(Object.hasOwn(ext,language)?ext[language]:'txt');
+}
+function renderCodeBlock(parent,part,index) {
+  const d=parent.ownerDocument, wrap=d.createElement('div');wrap.className='code-card';
+  const bar=d.createElement('div');bar.className='code-toolbar';
+  const label=d.createElement('span');label.textContent=(part.language||'Code')+(part.closed?'':' · incomplete');bar.append(label);
+  const copy=d.createElement('button');copy.type='button';copy.textContent='Copy code';
+  copy.onclick=async()=>{try{await navigator.clipboard.writeText(part.text);copy.textContent='Copied';}catch{copy.textContent='Copy unavailable';}};
+  const save=d.createElement('button');save.type='button';save.textContent='Download';
+  save.onclick=()=>{const href=URL.createObjectURL(new Blob([part.text],{type:'text/plain;charset=utf-8'}));const a=d.createElement('a');a.href=href;a.download=codeFilename(part.language,index);d.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(href),3000);};
+  bar.append(copy,save);wrap.append(bar);
+  const pre=d.createElement('pre'),code=d.createElement('code');
+  for(const token of codeTokens(part.text,part.language)){if(token.kind==='plain')code.append(d.createTextNode(token.text));else{const span=d.createElement('span');span.className='syntax-'+token.kind;span.textContent=token.text;code.append(span);}}
+  pre.append(code);wrap.append(pre);parent.append(wrap);
+}
+
 export function renderMarkdown(parent, text) {
   const d = parent.ownerDocument;
-  let list;
-  for (const part of markdownParts(text)) {
+  let list, codeIndex = 0;
+  for (const part of markdownParts(text, true)) {
+    if (part.tag === 'pre') { list = null; renderCodeBlock(parent, part, ++codeIndex); continue; }
     const n = d.createElement(part.tag);
     if (part.tag === 'li') {
       if (!list) {
@@ -146,10 +179,6 @@ export function renderMarkdown(parent, text) {
         const row = body.insertRow();
         for (const v of values) row.insertCell().textContent = v;
       }
-      continue;
-    }
-    if (part.tag === 'pre') {
-      n.textContent = part.text;
       continue;
     }
     for (const segment of part.text.split(
