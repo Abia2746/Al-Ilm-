@@ -170,8 +170,60 @@ async function api(path, body, type, extra = {}) {
   if (!res.ok) throw Error(out.error || 'Local request failed');
   return out;
 }
+function automaticBudget(messages, requested = 'Auto') {
+  if (requested !== 'Auto') return requested;
+  const text = messages.at(-1)?.content || '';
+  if (/\b(?:comprehensive|exhaustive|deep research|line.by.line|step.by.step audit|architect(?:ure)?|full implementation)\b/i.test(text) || text.length > 6000) return 'Extra High';
+  if (/\b(?:code|coding|programming|debug|implement|refactor|repository|github|python|javascript|prove|evaluate|critique|synthesi[sz]e|build|analyse|analyze|research)\b/i.test(text) || text.length > 1800) return 'High';
+  if (messages.length > 1 || text.length > 250 || /\b(?:explain|compare|why|how)\b/i.test(text)) return 'Medium';
+  return 'Instant';
+}
+const starterURL =
+  'https://huggingface.co/bartowski/SmolLM2-360M-Instruct-GGUF/resolve/7be6f65f1db715fe5dc5a4634c0d459b4eed42ec/SmolLM2-360M-Instruct-Q4_K_M.gguf';
+const starterSize = 270590880;
+let starterLoading;
+async function ensureStarter(signal) {
+  if (deviceModel()) return;
+  if (!starterLoading) {
+    starterLoading = (async () => {
+      const cache = await window.caches?.open('alilm-starter-weights').catch(() => null);
+      let res = await cache?.match(starterURL);
+      if (!res && !confirm('Download the free 271 MB local AI model once? Your message stays on this device.')) {
+        throw Error('Model download declined. Your draft is saved.');
+      }
+      status.textContent = 'Preparing local AI…';
+      await window.alIlmCloud.runtime();
+      if (signal?.aborted) throw new DOMException('Stopped', 'AbortError');
+      if (!res) {
+        status.textContent = 'Downloading free local AI (271 MB)…';
+        res = await fetch(starterURL, { credentials: 'omit', referrerPolicy: 'no-referrer', signal });
+      }
+      if (!res?.ok) throw Error('Starter model download failed. Retry or choose a GGUF in Settings.');
+      const blob = await res.blob();
+      if (blob.size !== starterSize) throw Error('Incomplete model download.');
+      if (cache && !(await cache.match(starterURL))) await cache.put(starterURL, new Response(blob)).catch(() => {});
+      if (signal?.aborted) throw new DOMException('Stopped', 'AbortError');
+      status.textContent = 'Loading local AI…';
+      await loadDevice(new File([blob], 'SmolLM2-360M-Instruct-Q4_K_M.gguf'));
+    })().finally(() => { starterLoading = undefined; });
+  }
+  await starterLoading;
+}
 async function chatResponse(args, signal, onDelta) {
-  if (deviceModel()) return deviceChat(args.messages, args.mode, signal, onDelta);
+  // Keep a user-selected model active; otherwise restore the free cached starter.
+  // Never upload prompts to an external inference provider or silently download weights.
+  if (window.alIlmCloud && !deviceModel()) await ensureStarter(signal);
+  if (signal?.aborted) throw new DOMException('Stopped', 'AbortError');
+  if (deviceModel()) {
+    const mode = automaticBudget(args.messages, args.mode);
+    status.textContent = 'Responding · ' + mode + ' effort';
+    const messages = [
+      { role: 'system', content: 'You are Al-Ilm, a helpful AI assistant. You can write, explain and debug code as text. Provide useful code when asked. Be accurate and concise. Use Markdown when helpful. Do not claim to have browsed, executed code or edited files unless a real tool did so.' },
+      ...args.messages,
+    ];
+    const out = await deviceChat(messages, mode, signal, onDelta);
+    return { ...out, model: out.model + ' · ' + mode };
+  }
   const res = await hostFetch('/api/chat', {
     method: 'POST',
     signal,
@@ -357,26 +409,11 @@ function chat() {
     el(
       prefs,
       'small',
-      'Chat runs on this device. Download the 271 MB starter model once, or choose your own GGUF in Settings.',
+      'Auto initializes the free local model when you send your first message. You can also choose a stronger compatible GGUF in Settings.',
     );
     button(prefs, 'Load free chat model', async () => {
-      status.textContent = 'Preparing browser runtime…';
-      await window.alIlmCloud.runtime();
-      const url =
-        'https://huggingface.co/bartowski/SmolLM2-360M-Instruct-GGUF/resolve/7be6f65f1db715fe5dc5a4634c0d459b4eed42ec/SmolLM2-360M-Instruct-Q4_K_M.gguf';
-      const cache = await window.caches?.open('alilm-starter-weights').catch(() => null);
-      let res = await cache?.match(url);
-      if (!res) {
-        status.textContent = 'Downloading the 271 MB model from Hugging Face…';
-        res = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' });
-      }
-      if (!res?.ok) throw Error('Starter model download failed. Choose a GGUF file in Settings.');
-      const blob = await res.blob();
-      if (blob.size !== 270590880) throw Error('Incomplete model download.');
-      if (cache && !(await cache.match(url)))
-        await cache.put(url, new Response(blob)).catch(() => {});
-      status.textContent = 'Loading model on this device…';
-      await loadDevice(new File([blob], 'SmolLM2-360M-Instruct-Q4_K_M.gguf'));
+      if (busy) throw Error('Finish the current response first.');
+      await ensureStarter();
       show('Chat');
       status.textContent = 'Device model ready.';
     });
@@ -401,6 +438,8 @@ function chat() {
   const budget = el(options, 'div'),
     context = el(options, 'div');
   const mode = choice(budget, 'Reasoning budget', modes);
+  mode.value = 'Auto';
+  el(budget, 'small', 'Auto chooses response effort from your request. Available model quality depends on your device.');
   const memory = choice(context, 'Project notes', [
     'Exclude notes',
     'Include notes with this message',
@@ -415,6 +454,8 @@ function chat() {
     skill.selectedIndex = skills.findIndex((item) => item.name === p.activeSkill) + 1;
     $('preferences').showModal();
   }
+  $('model-open').textContent = 'Auto';
+  mode.onchange = () => { $('model-open').textContent = mode.value; };
   $('model-open').onclick = openPreferences;
   skill.selectedIndex = skills.findIndex((s) => s.name === p.activeSkill) + 1;
   skill.onchange = () => {
@@ -436,11 +477,6 @@ function chat() {
     async () => {
       if (busy) return;
       const prompt = needed(q);
-      if (window.alIlmCloud && !deviceModel()) {
-        $('preferences').showModal();
-        status.textContent = 'Load a model to send your message.';
-        return;
-      }
       const memoryHits = prior.selectedIndex
         ? evidence(
             prompt,
@@ -525,7 +561,7 @@ function chat() {
         send.disabled = false;
         const current = $('send-chat');
         if (current) current.disabled = false;
-        if (status.textContent === 'Waiting for local model…') status.textContent = '';
+        if (/^(Waiting for local model|Responding ·|Preparing local AI|Downloading free local AI|Loading local AI)/.test(status.textContent)) status.textContent = '';
       }
     },
     true,
@@ -548,7 +584,7 @@ function chat() {
     deviceModel()
       ? 'On-device model · ' + deviceModel()
       : window.alIlmCloud
-        ? 'Streamlit edition · browser inference'
+        ? 'Auto · free on-device inference'
         : 'Uses your configured host model. For on-device chat, load a GGUF in Settings.',
   );
 }
