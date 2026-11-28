@@ -87,6 +87,7 @@ if __name__ == "__main__":
         parser.error("Configure local GGUF models with distinct filenames.")
     report = {
         "benchmark": "reasoning-six-v1",
+        "context_tokens": int(os.getenv("ALILM_CONTEXT_TOKENS", "2048")),
         "files": {str(f.resolve()): measure(f) for f in files},
     }
     if args.profile:

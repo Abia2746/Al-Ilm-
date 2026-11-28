@@ -25,6 +25,7 @@ import {
   validateResponse,
 } from './engine.mjs';
 import {
+  keyedOptions,
   practiceSelection,
   practiceDocument,
   indexPaper,
@@ -695,6 +696,49 @@ function papers() {
       download(name, practiceDocument(selected(), answers), 'text/markdown'),
     );
   }
+  const practice = el(panel, 'div');
+  button(panel, 'Quiz matching multiple-choice questions', () => {
+    const quiz = selected()
+      .filter(({ row }) => keyedOptions(row))
+      .sort((a, b) => (b.row.quizMisses || 0) - (a.row.quizMisses || 0));
+    if (!quiz.length)
+      throw Error('No selected questions have a single answer key and an ordered option list.');
+    let index = 0,
+      correct = 0;
+    function step() {
+      practice.replaceChildren();
+      if (index === quiz.length) {
+        el(practice, 'h2', 'Quiz result');
+        note(practice, correct + ' of ' + quiz.length + ' correct');
+        return;
+      }
+      const { paper, row } = quiz[index],
+        { letters, key } = keyedOptions(row);
+      el(practice, 'h2', 'Question ' + (index + 1) + ' of ' + quiz.length);
+      el(practice, 'small', paper.title + ' · ' + paper.year + ' · Q' + row.id);
+      note(practice, row.text);
+      const actions = el(practice, 'div');
+      for (const letter of letters)
+        button(actions, 'Choose ' + letter, () => {
+          actions.replaceChildren();
+          const success = letter === key;
+          if (success) correct++;
+          else row.quizMisses = (row.quizMisses || 0) + 1;
+          row.quizAttempts = (row.quizAttempts || 0) + 1;
+          row.quizChoice = letter;
+          save();
+          note(
+            practice,
+            success ? 'Correct.' : 'You chose ' + letter + '. The matched key gives ' + key + '.',
+          );
+          button(practice, index + 1 === quiz.length ? 'Finish quiz' : 'Next question', () => {
+            index++;
+            step();
+          });
+        });
+    }
+    step();
+  });
   const count = el(panel, 'small');
   count.setAttribute('role', 'status');
   const results = el(panel, 'div');

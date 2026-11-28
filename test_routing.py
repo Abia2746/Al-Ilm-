@@ -67,7 +67,11 @@ class Routing(unittest.TestCase):
 
         with TemporaryDirectory() as directory:
             files = [Path(directory) / name for name in ["small", "big"]]
-            report = {"benchmark": "reasoning-six-v1", "files": {}}
+            report = {
+                "benchmark": "reasoning-six-v1",
+                "context_tokens": 2048,
+                "files": {},
+            }
             for i, file in enumerate(files):
                 file.write_bytes(b"a" * (i + 1))
                 report["files"][str(file.resolve())] = {

@@ -677,3 +677,23 @@ class WorkspaceBrowser(unittest.TestCase):
             self.assertEqual(png.format, "PNG")
             self.assertEqual(png.width, 920)
             self.assertGreater(len(png.getcolors(2000000)), 50)
+
+    def test_keyed_practice_quiz(self):
+        self.click("Past papers")
+        self.fill("Paper code and session", "Quiz fixture")
+        self.fill("Year", "2026")
+        self.fill(
+            "Question paper text",
+            "01 Which is recall?\nA) Retrieving material\nB) Recording sound",
+        )
+        self.fill("Corresponding mark scheme text", "01 Correct option: A")
+        self.click("Index paper")
+        self.click("Quiz matching multiple-choice questions")
+        self.click("Choose B")
+        self.page.get_by_text("You chose B. The matched key gives A.").wait_for()
+        self.click("Finish quiz")
+        self.page.get_by_text("0 of 1 correct").wait_for()
+        self.page.reload()
+        self.click("Past papers")
+        self.page.get_by_label("Attempt status").select_option("Answered")
+        self.page.get_by_text("1 matching question", exact=True).wait_for()

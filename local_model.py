@@ -84,6 +84,8 @@ def measured_model(files, mode, profile):
         or profile.get("benchmark") != "reasoning-six-v1"
     ):
         return None
+    if profile.get("context_tokens") != int(os.getenv("ALILM_CONTEXT_TOKENS", "2048")):
+        return None
     choices = []
     for file in files:
         entry = profile.get("files", {}).get(str(file.resolve()), {})

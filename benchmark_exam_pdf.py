@@ -13,9 +13,9 @@ def evaluate(paper, scheme):
 
     questions = extract_pdf(paper.read_bytes())
     key = extract_pdf(scheme.read_bytes(), blue_key=True)
-    script = """import fs from 'node:fs';import {indexPaper} from './academic.mjs';
+    script = """import fs from 'node:fs';import {indexPaper,keyedOptions} from './academic.mjs';
 const d=JSON.parse(fs.readFileSync(0,'utf8'));
-console.log(JSON.stringify(indexPaper(d.paper,d.scheme,{},d.keys).map(q=>[q.id,q.scheme])));"""
+console.log(JSON.stringify(indexPaper(d.paper,d.scheme,{},d.keys).map(q=>[q.id,q.scheme,keyedOptions(q)?.key ?? null])));"""
     rows = json.loads(
         subprocess.run(
             ["node", "--input-type=module", "-e", script],
@@ -50,14 +50,20 @@ console.log(JSON.stringify(indexPaper(d.paper,d.scheme,{},d.keys).map(q=>[q.id,q
                 if m and span["color"] == 255:
                     expected.append(m[1])
     correct = sum(
-        i < len(rows) and rows[i] == [str(i + 1), "Correct option: " + letter]
+        i < len(rows) and rows[i][:2] == [str(i + 1), "Correct option: " + letter]
         for i, letter in enumerate(expected)
     )
     return {
         "extracted": len(rows),
+        "quiz_correct_id_and_option": sum(
+            i < len(rows) and rows[i][0] == str(i + 1) and rows[i][2] == letter
+            for i, letter in enumerate(expected)
+        ),
         "reference_options": len(expected),
         "correct_id_and_option": correct,
-        "extra_matches": sum(answer is not None for _, answer in rows[len(expected) :]),
+        "extra_matches": sum(
+            answer is not None for _, answer, _ in rows[len(expected) :]
+        ),
     }
 
 

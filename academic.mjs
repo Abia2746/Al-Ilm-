@@ -251,10 +251,8 @@ export function practiceSelection(
       .filter((row) => {
         if ((topic && row.topic !== topic) || (year && String(paper.year) !== year)) return false;
         if (marks && String(row.marks ?? 'Unknown') !== marks) return false;
-        if (
-          (attempt === 'Answered' && !row.draft?.trim()) ||
-          (attempt === 'Unanswered' && row.draft?.trim())
-        )
+        const answered = Boolean(row.draft?.trim() || row.quizAttempts > 0);
+        if ((attempt === 'Answered' && !answered) || (attempt === 'Unanswered' && answered))
           return false;
         const searchable = [
           paper.title,
@@ -296,4 +294,17 @@ export function practiceDocument(selection, answers = false) {
     lines.push('');
   });
   return lines.join('\n');
+}
+
+export function keyedOptions(row) {
+  const key = /^Correct option:\s*([A-E])\s*$/i.exec(row.scheme || '')?.[1].toUpperCase();
+  if (!key) return null;
+  const matches = [...row.text.matchAll(/^\s*([A-E])[.)][ \t]+(.+)/gm)];
+  if (
+    matches.length < 2 ||
+    matches.some((m, i) => m[1] !== String.fromCharCode(65 + i)) ||
+    !matches.some((m) => m[1] === key)
+  )
+    return null;
+  return { key, letters: matches.map((m) => m[1]) };
 }

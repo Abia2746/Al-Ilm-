@@ -401,3 +401,15 @@ test('research brief keeps source provenance and discloses partial provider fail
   ])
     assert.ok(reportText.includes(txt));
 });
+import { keyedOptions } from './academic.mjs';
+test('multiple-choice practice accepts a single explicit key and unique contiguous option labels', () => {
+  const row = { text: 'Choose the answer.\nA) First\nB) Second', scheme: 'Correct option: B' };
+  assert.deepEqual(keyedOptions(row), { key: 'B', letters: ['A', 'B'] });
+  for (const invalid of [
+    { scheme: 'Credit relevant discussion.' },
+    { scheme: 'Correct option: C' },
+    { text: row.text + '\nB) Duplicate' },
+    { text: 'No options' },
+  ])
+    assert.equal(keyedOptions({ ...row, ...invalid }), null);
+});
