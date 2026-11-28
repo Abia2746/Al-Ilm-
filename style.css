@@ -616,3 +616,10 @@ body:has(.welcome):not(.using-tool) .welcome {
 .writing-info{display:block;margin:.4rem 0;color:var(--mute)}
 .writing-versions>div{border-top:1px solid var(--line);padding:.65rem 0}
 @media(max-width:800px){.writing-layout,.writing-comparison{grid-template-columns:minmax(0,1fr)}.writing-layout textarea{min-height:300px}.writing-preview{max-height:380px}}
+
+
+.source-editor{margin:.8rem 0;border:1px solid var(--line);padding:.8rem;border-radius:12px;min-width:0}
+.source-editor textarea{font-family:ui-monospace,monospace;min-height:100px;line-height:1.5;max-width:100%;box-sizing:border-box}
+.source-editor textarea[rows="14"]{min-height:300px}
+.source-editor pre,.repository-explorer pre{max-height:440px;overflow:auto;white-space:pre;max-width:100%}
+.repo-file{padding:.5rem 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
