@@ -133,7 +133,7 @@ export function restoreProjects(raw, validateBlocks) {
         requireValue(string(m.model));
         validateBlocks({ blocks: m.blocks });
         if (m.toolSources !== undefined) requireValue(Array.isArray(m.toolSources) && m.toolSources.length <= 4 && m.toolSources.every(h => h && string(h.title) && h.title.length <= 300 && string(h.quote) && h.quote.length <= 800 && string(h.url) && h.url.length <= 500 && /^https:\/\/(?:en\.wikipedia\.org\/w\/index\.php\?oldid=\d+$|doi\.org\/10\.)/.test(h.url)));
-        if (m.artifactPage !== undefined) requireValue(Number.isSafeInteger(m.artifactPage) && m.artifactPage >= 0);
+        if (m.artifactId !== undefined) requireValue(string(m.artifactId) && /^[a-f0-9-]{36}$/.test(m.artifactId));
       } else {
         requireValue(m.role === 'user' && string(m.content));
         if (m.excerpt !== undefined) requireValue(string(m.excerpt) && m.excerpt.length <= 12000);
