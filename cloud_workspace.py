@@ -30,10 +30,22 @@ RUNTIME = [
 ]
 
 
+PUBLIC_FILES = sorted(
+    name for name in set(STATIC.values()) | {"cloud-bridge.mjs"} if "/" not in name
+)
+
+
+def frontend_version():
+    digest = hashlib.sha256()
+    for name in PUBLIC_FILES:
+        digest.update(name.encode())
+        digest.update((ROOT / name).read_bytes())
+    return digest.hexdigest()[:16]
+
+
 def frontend(dest):
-    for name in set(STATIC.values()) | {"cloud-bridge.mjs"}:
-        if "/" not in name:
-            shutil.copyfile(ROOT / name, dest / name)
+    for name in PUBLIC_FILES:
+        shutil.copyfile(ROOT / name, dest / name)
     index = dest / "index.html"
     index.write_text(
         index.read_text().replace('src="./workspace.mjs"', 'src="./cloud-bridge.mjs"')

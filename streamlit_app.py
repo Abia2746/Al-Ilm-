@@ -6,7 +6,7 @@ from pathlib import Path
 
 import streamlit as st
 import streamlit.components.v1 as components
-from cloud_workspace import dispatch, frontend, prepare_runtime
+from cloud_workspace import dispatch, frontend, frontend_version, prepare_runtime
 
 st.set_page_config(
     page_title="Al-ʿIlm",
@@ -22,7 +22,7 @@ st.html(
 
 
 @st.cache_resource
-def assets():
+def assets(version):
     dest = Path(tempfile.mkdtemp(prefix="al-ilm-ui-"))
     frontend(dest)
     return dest
@@ -34,8 +34,9 @@ def runtime(dest):
     return True
 
 
-dest = assets()
-workspace = components.declare_component("al_ilm_workspace", path=str(dest))
+version = frontend_version()
+dest = assets(version)
+workspace = components.declare_component(f"al_ilm_workspace_{version}", path=str(dest))
 reply = st.session_state.get("workspace_reply")
 request = workspace(reply=reply, key="workspace", default=None)
 if (
