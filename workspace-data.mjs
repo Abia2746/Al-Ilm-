@@ -136,7 +136,7 @@ export function restoreProjects(raw, validateBlocks) {
       if (m.role === 'assistant') {
         requireValue(string(m.model));
         validateBlocks({ blocks: m.blocks });
-        if (m.toolSources !== undefined) requireValue(Array.isArray(m.toolSources) && m.toolSources.length <= 4 && m.toolSources.every(h => h && string(h.title) && h.title.length <= 300 && string(h.quote) && h.quote.length <= 800 && safeResearchURL(h.url) && (h.provider === undefined || (string(h.provider) && h.provider.length <= 60)) && (h.date === undefined || (string(h.date) && h.date.length <= 40))));
+        if (m.toolSources !== undefined) requireValue(Array.isArray(m.toolSources) && m.toolSources.length <= 6 && m.toolSources.every(h => h && string(h.title) && h.title.length <= 300 && string(h.quote) && h.quote.length <= 800 && safeResearchURL(h.url) && (h.provider === undefined || (string(h.provider) && h.provider.length <= 60)) && (h.date === undefined || (string(h.date) && h.date.length <= 40))));
         if (m.websiteLinks !== undefined) requireValue(Array.isArray(m.websiteLinks) && m.websiteLinks.length <= 20 && m.websiteLinks.every(h => h && string(h.title) && h.title.length <= 300 && safeResearchURL(h.url)));
         if (m.paperPairs !== undefined) requireValue(Array.isArray(m.paperPairs) && m.paperPairs.length <= 12 && m.paperPairs.every(h => h && string(h.key) && string(h.subject) && string(h.code) && string(h.session) && string(h.year) && safeResearchURL(h.paper) && safeResearchURL(h.scheme)));
         if (m.artifactId !== undefined) requireValue(string(m.artifactId) && /^[a-f0-9-]{36}$/.test(m.artifactId));
