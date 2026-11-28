@@ -258,7 +258,7 @@ export function restoreProjects(raw, validateBlocks) {
 // Device-local, explicit opt-in memory. Automatic suggestions are limited to
 // low-risk assistant preferences, not personal profiles or inferred traits.
 export function personalMemory(raw) {
-  const items=Array.isArray(raw?.items)?raw.items.filter(x=>x&&typeof x.id==='string'&&typeof x.text==='string'&&x.text.length<=500&&typeof x.key==='string'&&typeof x.updated==='number').slice(0,100):[];
+  const items=Array.isArray(raw?.items)?raw.items.filter(x=>x&&typeof x.id==='string'&&typeof x.text==='string'&&x.text.length<=500&&typeof x.key==='string'&&typeof x.updated==='number').slice(0,100).map(x=>({...x})):[];
   return {enabled:raw?.enabled===true,auto:raw?.auto===true,items};
 }
 export function preferenceCandidate(text) {
