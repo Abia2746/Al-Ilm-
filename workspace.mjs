@@ -234,6 +234,60 @@ function automaticBudget(messages, requested = 'Auto') {
 const starterURL =
   'https://huggingface.co/bartowski/SmolLM2-360M-Instruct-GGUF/resolve/7be6f65f1db715fe5dc5a4634c0d459b4eed42ec/SmolLM2-360M-Instruct-Q4_K_M.gguf';
 const starterSize = 270590880;
+const qualityURL='https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/dd26da440ef0330c47919d1ecae0966d24022222/qwen2.5-1.5b-instruct-q4_k_m.gguf';
+const qualitySize=1117320736;
+const qualityName='Qwen2.5-1.5B-Instruct-Q4_K_M.gguf';
+let qualityActive=false,qualityLoading;
+const qualityPreference=()=>{try{return localStorage.getItem('alilm-quality-model')==='enabled';}catch{return false;}};
+function preferQuality(enabled){try{localStorage.setItem('alilm-quality-model',enabled?'enabled':'disabled');}catch{}}
+async function ensureQuality(signal,allowDownload=false){
+  if(qualityActive&&deviceModel())return;
+  if(!qualityLoading)qualityLoading=(async()=>{
+    const cache=await window.caches?.open('alilm-quality-weights').catch(()=>null);
+    let response=await cache?.match(qualityURL);
+    if(!response&&!allowDownload)throw Error('The Quality model is not cached on this device. Open Model settings to download it or choose Lightweight.');
+    status.textContent='Preparing local AI…';
+    await window.alIlmCloud.runtime();
+    if(signal?.aborted)throw new DOMException('Stopped','AbortError');
+    if(!response){status.textContent='Downloading Quality AI (1.12 GB)…';response=await fetch(qualityURL,{credentials:'omit',referrerPolicy:'no-referrer',signal});}
+    if(!response.ok)throw Error('Quality model download failed.');
+    const blob=await response.blob();
+    if(blob.size!==qualitySize||await blob.slice(0,4).text()!=='GGUF')throw Error('Incomplete or invalid Quality model download.');
+    if(signal?.aborted)throw new DOMException('Stopped','AbortError');
+    if(cache&&!(await cache.match(qualityURL)))await cache.put(qualityURL,new Response(blob)).catch(()=>{});
+    if(signal?.aborted)throw new DOMException('Stopped','AbortError');
+    status.textContent='Loading Quality AI…';qualityActive=false;manualModel=false;activeAdvancedFile=undefined;
+    await loadDevice(new File([blob],qualityName),{context:4096,quality:true});
+    qualityActive=true;preferQuality(true);
+  })().finally(()=>{qualityLoading=undefined;});
+  await qualityLoading;
+}
+function qualityControls(parent){
+  if(!window.alIlmCloud)return;
+  const card=el(parent,'section');card.className='quality-settings';
+  el(card,'h3','Intelligence engine');
+  note(card,'Quality: Qwen2.5-1.5B-Instruct, 4,096-token context and longer answers. Free local inference; roughly 1.12 GB model download and additional RAM. Safari may not have enough memory. Lightweight: existing 271 MB model. Neither is a frontier model.');
+  const current=el(card,'small',qualityPreference()?'Quality preferred · '+(qualityActive?'loaded':'loads from cache on send'):'Lightweight or manually selected model');
+  button(card,'Enable Quality AI · free download',async()=>{
+    if(busy||starterLoading||qualityLoading)throw Error('Finish the current response or model load first.');
+    if(!confirm('Download up to 1.12 GB of free model weights? Your messages remain local. This may require substantial RAM; use Lightweight if your browser cannot load it.'))return;
+    const abort=new AbortController();busy=true;
+    const stop=button(card,'Cancel download',()=>abort.abort());
+    try{await ensureQuality(abort.signal,true);current.textContent='Quality model ready · '+deviceModel();status.textContent='Quality model ready.';}
+    finally{stop.remove();busy=false;}
+  },true);
+  button(card,'Use Lightweight AI',async()=>{
+    if(busy||starterLoading||qualityLoading)throw Error('Finish the current response first.');
+    preferQuality(false);if(qualityActive)await unloadDevice();qualityActive=false;manualModel=false;activeAdvancedFile=undefined;
+    current.textContent='Lightweight selected · loads automatically on send';status.textContent='Lightweight selected.';
+  });
+  button(card,'Remove cached Quality model',async()=>{
+    if(busy||qualityLoading)throw Error('Finish the current response first.');
+    if(!confirm('Remove cached Quality weights and return to Lightweight? Conversations are not deleted.'))return;
+    preferQuality(false);if(qualityActive)await unloadDevice();qualityActive=false;
+    await window.caches?.delete('alilm-quality-weights');current.textContent='Quality cache removed.';
+  });
+}
 function chooseBrowserModel({mode, advanced, manual, starterAvailable}) {
   if (manual) return 'manual';
   if (advanced && (mode === 'High' || mode === 'Extra High' || !starterAvailable)) return 'advanced';
@@ -279,7 +333,9 @@ async function chatResponse(args, signal, onDelta) {
   // Keep a user-selected model active; otherwise restore the free cached starter.
   // Never upload prompts to an external inference provider or silently download weights.
   const mode = automaticBudget(args.messages, args.mode);
-  if (window.alIlmCloud) {
+  if (window.alIlmCloud && qualityPreference() && !manualModel && !advancedModelFile) {
+    await ensureQuality(signal,false);
+  } else if (window.alIlmCloud) {
     const selected = chooseBrowserModel({
       mode, advanced: Boolean(advancedModelFile), manual: manualModel && Boolean(deviceModel()),
       starterAvailable: Boolean(deviceModel() && !activeAdvancedFile && !manualModel) || await cachedStarter(),
@@ -289,10 +345,12 @@ async function chatResponse(args, signal, onDelta) {
       status.textContent = 'Loading advanced local AI…';
       await window.alIlmCloud.runtime();
       if (signal?.aborted) throw new DOMException('Stopped', 'AbortError');
-      await loadDevice(advancedModelFile);
+      qualityActive=false;
+      await loadDevice(advancedModelFile,{context:4096,quality:true});
       activeAdvancedFile = advancedModelFile;
     } else if (selected === 'starter') {
-      await ensureStarter(signal, Boolean(activeAdvancedFile && deviceModel()));
+      const switchModel=Boolean((activeAdvancedFile||qualityActive)&&deviceModel());qualityActive=false;
+      await ensureStarter(signal,switchModel);
     }
   }
   if (signal?.aborted) throw new DOMException('Stopped', 'AbortError');
@@ -437,7 +495,7 @@ function githubConnectPanel(parent,suggested=''){
   }
   function display(state){
     output.replaceChildren();
-    if(state.configured===false){note(output,'GitHub App registration is not configured on this deployment. Ask the operator to configure ALILM_GITHUB_APP_CLIENT_ID.');return;}
+    if(state.configured===false){note(output,'GitHub App registration is not configured on this deployment. The account connection cannot start until the operator registers a GitHub App and configures its client ID.');const setup=el(output,'a','GitHub App setup instructions');setup.href='https://github.com/Abia2746/Al-Ilm-/blob/main/README.md#optional-github-account-connection-streamlit';setup.target='_blank';setup.rel='noopener noreferrer';return;}
     if(state.connected){
       note(output,'Connected as '+state.login+(state.repo?' · selected '+state.repo:' · choose a repository below'));
       if(state.repo)repo.value=state.repo;
@@ -968,6 +1026,7 @@ function chat() {
   $('model-open').textContent = 'Auto';
   mode.onchange = () => { $('model-open').textContent = mode.value; };
   $('model-open').onclick = openPreferences;
+  qualityControls(prefs);
   skill.selectedIndex = skills.findIndex((s) => s.name === p.activeSkill) + 1;
   skill.onchange = () => {
     p.activeSkill = skills[skill.selectedIndex - 1]?.name || '';
@@ -2863,6 +2922,7 @@ function settings() {
   );
   const device = box();
   el(device, 'h2', 'On-device chat');
+  qualityControls(device);
   el(
     device,
     'small',
@@ -2875,6 +2935,7 @@ function settings() {
     status.textContent = 'Loading the model on this device…';
     if (window.alIlmCloud) await window.alIlmCloud.runtime();
     await loadDevice(weights.files[0]);
+    qualityActive=false;preferQuality(false);
     manualModel = true;
     activeAdvancedFile = undefined;
     status.textContent = 'Device model ready · ' + deviceModel();
@@ -2882,6 +2943,7 @@ function settings() {
   button(device, 'Unload device model', async () => {
     if (busy) throw Error('Finish the current response first.');
     await unloadDevice();
+    qualityActive=false;preferQuality(false);
     manualModel = false;
     activeAdvancedFile = undefined;
     status.textContent = 'Device model unloaded.';
@@ -2896,6 +2958,7 @@ function settings() {
       const file = advanced.files[0];
       if (!file || !file.name.toLowerCase().endsWith('.gguf') || await file.slice(0, 4).text() !== 'GGUF') throw Error('Choose a valid GGUF file.');
       advancedModelFile = file;
+      preferQuality(false);qualityActive=false;
       manualModel = false;
       if (deviceModel() && !activeAdvancedFile) {
         await unloadDevice();
@@ -3142,7 +3205,13 @@ const pages = {
   Images: images,
   Artifacts: artifacts,
   Settings: settings,
+  Connections: connections,
 };
+function connections(){
+  el(panel,'h2','GitHub account access');
+  if(window.alIlmCloud?.githubConnection)githubConnectPanel(panel);
+  else note(panel,'GitHub account connection requires the Streamlit edition.');
+}
 function show(name) {
   if(busy && name!=='Chat'){status.textContent='Finish or stop the current response before opening a tool.';return;}
   for (const d of document.querySelectorAll('dialog[open]')) d.close();
@@ -3220,6 +3289,8 @@ button(document.querySelector('nav'), 'Attach files or images', () => {
 });
 for (const name of Object.keys(pages))
   if (name !== 'Chat') button(document.querySelector('nav'), name, () => show(name));
+const connectButton=button(document.querySelector('.appbar'),'GitHub',()=>show('Connections'));
+connectButton.className='github-header-button';connectButton.title='Connect GitHub';connectButton.setAttribute('aria-label','Connect GitHub');
 projects();
 show('Chat');
 setInterval(remind, 30000);
