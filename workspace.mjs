@@ -55,6 +55,8 @@ import {
   visualText,
   flashcardQuizRequest,
   studyRoute,
+  studyDocument,
+  studyDocumentState,
   normalizeChatInput,
   validStudyState,
   studyStart,
@@ -1078,7 +1080,7 @@ function chat() {
           if(m.studyState.requiresReference&&!m.studyState.reference)button(actions,'Continue without the sheet',()=>{if(busy||!q.isConnected)return;if(q.value.trim()){status.textContent='Send or clear your current draft first.';return;}q.value='Continue without the sheet';q.dispatchEvent(new Event('input'));send.click();},true);
           if(m.studyState.topic&&(!m.studyState.requiresReference||m.studyState.reference)&&!/%(?:20|0A|0D)/i.test(m.studyState.topic)){
             button(actions,'Record answer',()=>voiceButton.click());
-            for(const label of ['Hint','Explain that','Next question','Summarise this','Generate questions'])button(actions,label,()=>{if(busy||!q.isConnected)return;if(q.value.trim()){status.textContent='Send or clear your current draft first.';return;}q.value=label;q.dispatchEvent(new Event('input'));send.click();});
+            for(const label of ['Hint','Explain that','Next question','Summarise this','Generate questions',...(Number.isInteger(m.studyState.documentIndex)?['Previous section','Next section']:[])])button(actions,label,()=>{if(busy||!q.isConnected)return;if(q.value.trim()){status.textContent='Send or clear your current draft first.';return;}q.value=label;q.dispatchEvent(new Event('input'));send.click();});
           }
         }else if(!/%(?:20|0A|0D)/i.test(m.studyState.topic))button(actions,'Resume study',()=>{if(busy||!q.isConnected)return;if(q.value.trim()){status.textContent='Send or clear your current draft first.';return;}q.value='Resume study';q.dispatchEvent(new Event('input'));send.click();});
       }
@@ -1392,7 +1394,10 @@ function chat() {
       const inlineSheet=prompt.match(/(?:^|\n)(?:Master sheet|Reference material|Study notes):[ \t]*\n([\s\S]+)/i)?.[1]?.trim()||'';
       const studyFile=uploads.files.find(f=>typeof f.text==='string'&&f.text.trim()&&!['png','jpg','jpeg','webp'].includes(f.kind));
       const firstStudyReference=(inlineSheet||pastedReference||studyFile?.text||'').slice(0,900);
-      const studyAction=tools.kind==='chat'&&!tools.research&&!tools.artifact?studyRoute(prompt,previousStudy,Boolean(firstStudyReference.trim())):null;
+      const newStudyDocument=studyDocument(prompt)||((previousStudy?.active&&previousStudy.requiresReference&&!previousStudy.reference)?studyDocument(inlineSheet||pastedReference||studyFile?.text||'',true):null);
+      const storedStudyDocument=previousStudy?.documentTitle?[...p.chat].reverse().filter(m=>m.role==='user').map(m=>studyDocument(m.studyDocument||m.content,!!m.studyDocument)).find(d=>d?.title===previousStudy.documentTitle):null;
+      const activeStudyDocument=newStudyDocument||storedStudyDocument;
+      const studyAction=newStudyDocument?{action:'document'}:tools.kind==='chat'&&!tools.research&&!tools.artifact?studyRoute(prompt,previousStudy,Boolean(firstStudyReference.trim())):null;
       const referenceLabel=excerpt?'Pasted reference · selected passage':referenceFile?referenceFile.name+' · '+referenceFile.location+' · selected passage':priorStudySource?.excerpt?'Earlier pasted reference · selected passage':'';
       let settings = [
         p.assistant,
@@ -1439,11 +1444,15 @@ function chat() {
         let modelBlocks, toolSources = [];
         const visual=tools.kind==='chat'&&!tools.research&&!tools.artifact&&!fileEvidence.length&&!excerpt?(visualRequest(prompt)||flashcardQuizRequest(prompt,p.cards)):null;
         if(visual){model='Al-ʿIlm · visual tools';modelBlocks=visual;}
-        else if(studyAction&&(studyAction.action==='start'||previousStudy||currentReference)){
+        else if(studyAction&&(studyAction.action==='document'||studyAction.action==='start'||previousStudy||currentReference)){
           model='Al-ʿIlm · adaptive study';
           const action=studyAction.action;
           let outcome;
-          if(action==='start'||action==='topic'||action==='reference'){
+          if(action==='document'||((action==='next-section'||action==='previous-section')&&activeStudyDocument)){
+            const index=action==='document'?0:previousStudy.documentIndex+(action==='next-section'?1:-1);
+            if(action==='next-section'&&index>=activeStudyDocument.parts.length){outcome={state:previousStudy,blocks:[{type:'study',tone:'summary',title:'End of supplied sheet',text:'You reached the last section. This does not establish mastery. You can revisit the previous section or request a summary.'}]};}
+            else outcome=studyDocumentState(activeStudyDocument,index);
+          }else if(action==='start'||action==='topic'||action==='reference'){
             const opts=action==='reference'?previousStudy:studyAction;
             const topic=action==='reference'?previousStudy.topic:action==='topic'?prompt.slice(0,240):studyAction.topic;
             const useReference=!opts.general&&(!!(inlineSheet||excerpt||fileEvidence.length)||opts.requiresReference||!topic||/^(?:this|it|the notes|the material|my notes)$/i.test(topic));
@@ -1918,6 +1927,7 @@ function chat() {
           {
             role: 'user',
             content: prompt,
+            ...(newStudyDocument?{studyDocument:newStudyDocument.raw}:{}),
             ...(excerpt ? { excerpt } : {}),
             ...(fileEvidence.length ? {fileEvidence} : {}),
             ...(memoryHits.length ? { memoryHits } : {}),
