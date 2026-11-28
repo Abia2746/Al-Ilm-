@@ -642,7 +642,15 @@ function chat() {
           const roots=websiteURLs(prompt);
           if(!queries.length && !roots.length)throw Error('Specify a research topic or public URLs.');
           if(!confirm('Run multi-source research? These public queries will be sent to enabled search providers. Only the listed queries and approved URLs are sent, not your files, notes or other chat history.\n\n'+queries.join('\n')+(roots.length?'\n\nSupplied URLs:\n'+roots.join('\n'):'')))throw Error('Research cancelled. Your draft is saved.');
-          const request=(url,opts)=>fetch(url,{...opts,signal:abort.signal});
+          const request=async(url,opts)=>{
+            const controller=new AbortController();
+            const stop=()=>controller.abort();
+            if(abort.signal.aborted)stop();
+            abort.signal.addEventListener('abort',stop,{once:true});
+            const timer=setTimeout(stop,18000);
+            try{return await fetch(url,{...opts,signal:controller.signal});}
+            finally{clearTimeout(timer);abort.signal.removeEventListener('abort',stop);}
+          };
           const providers=[{name:'Wikipedia',search:q=>searchWikipedia(q,request)},{name:'Crossref',search:q=>searchScholarly(q,request)}];
           if(window.alIlmCloud?.search){
             let queue=Promise.resolve();
