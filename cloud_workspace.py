@@ -72,6 +72,12 @@ def prepare_runtime(dest):
 
 def dispatch(req):
     route = req["path"]
+    if route == "code/repair":
+        from python_repair import repair_step
+        payload = req.get("body")
+        if not isinstance(payload, str) or len(payload) > 700000:
+            raise ValueError("Repair request exceeds the size limit.")
+        return {"json": repair_step(json.loads(payload))}
     if route == "code/test-snippet":
         from snippet_runner import run_cases
         payload = req.get("body")
