@@ -42,6 +42,8 @@ def repair_step(payload):
         raise ValueError("All supplied tests already pass. Supply a failing case to demonstrate the bug.")
     if payload.get("action") == "inspect":
         return {"function_source": original, "baseline": baseline, "start_line": node.lineno, "end_line": node.end_lineno}
+    if payload.get("action") == "search":
+        return search_operator_repair(payload, original, baseline)
     if payload.get("action") != "evaluate":
         raise ValueError("Unsupported repair action.")
     candidate = payload.get("candidate")
@@ -60,3 +62,44 @@ def repair_step(payload):
     revised = "".join(lines[:node.lineno-1]) + candidate + "".join(lines[node.end_lineno:])
     review = prepare_source_change({"path": path, "original": source, "revised": revised})
     return {**result, "eligible": True, "revised": revised, "patch": review["patch"], "check": review["check"]}
+
+
+# Bounded, test-driven mutation search. No benchmark names, expected answers,
+# arbitrary code execution, external model or provider credentials are involved.
+def operator_candidates(source):
+    import io
+    import tokenize
+    families = (("+", "-", "*", "/", "//", "%"), ("==", "!=", "<", "<=", ">", ">="))
+    alternatives = {op: tuple(x for x in family if x != op) for family in families for op in family}
+    offsets = [0]
+    for line in source.splitlines(keepends=True):
+        offsets.append(offsets[-1] + len(line))
+    candidates = []
+    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        if token.type != tokenize.OP or token.string not in alternatives:
+            continue
+        start = offsets[token.start[0]-1] + token.start[1]
+        end = offsets[token.end[0]-1] + token.end[1]
+        for replacement in alternatives[token.string]:
+            candidates.append(source[:start] + replacement + source[end:])
+            if len(candidates) > 24:
+                return []
+    return candidates
+
+
+def search_operator_repair(payload, original, baseline):
+    # Do not search when all supplied cases pass or the test budget is too large.
+    if len(original) > 1100 or baseline["total"] > 10:
+        return {"eligible": False, "searched": 0, "reason": "Outside bounded search scope."}
+    candidates = operator_candidates(original)
+    passing = []
+    for candidate in candidates:
+        try:
+            evaluation = repair_step({**payload, "action": "evaluate", "candidate": candidate})
+        except (ValueError, RecursionError):
+            continue
+        if evaluation["eligible"]:
+            passing.append(evaluation)
+    if len(passing) != 1:
+        return {"eligible": False, "searched": len(candidates), "reason": "No unique passing single-operator repair."}
+    return {**passing[0], "searched": len(candidates), "method": "Bounded single-operator search"}
