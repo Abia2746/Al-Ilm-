@@ -72,6 +72,12 @@ def prepare_runtime(dest):
 
 def dispatch(req):
     route = req["path"]
+    if route == "web/read":
+        from web_reader import read_website
+        payload = req.get("body")
+        if not isinstance(payload, str) or len(payload) > 4000:
+            raise ValueError("Invalid website request.")
+        return {"json": read_website(json.loads(payload))}
     if route == "search":
         payload = req.get("body")
         if not isinstance(payload, str) or len(payload) > 2000:
