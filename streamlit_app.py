@@ -68,11 +68,11 @@ if (
             result = {"json": {"ok": True}}
         elif request.get("path") == "github/connect":
             import json
-            from github_connection import connection_action
+            from github_resume import resumable_connection
             body = request.get("body")
             if not isinstance(body, str) or len(body) > 700000:
                 raise ValueError("Invalid GitHub connection request.")
-            result = {"json": connection_action(st.session_state, json.loads(body))}
+            result = {"json": resumable_connection(st.session_state, json.loads(body))}
         else:
             result = dispatch(request)
     except Exception as exc:
