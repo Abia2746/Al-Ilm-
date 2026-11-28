@@ -1102,7 +1102,7 @@ function images() {
   });
 }
 function coding() {
-  const file = input(panel, 'Tracked file path', 'text'),
+  const file = input(panel, 'Tracked file paths (one per line)'),
     task = input(panel, 'Requested change');
   const display = el(panel, 'div');
   button(
@@ -1110,7 +1110,10 @@ function coding() {
     'Prepare patch',
     async () => {
       display.replaceChildren();
-      const target = needed(file);
+      const target = needed(file)
+        .split(/\r?\n/)
+        .map((path) => path.trim())
+        .filter(Boolean);
       const out = await api(
         'code/propose',
         JSON.stringify({ file: target, task: needed(task) }),
@@ -1121,7 +1124,7 @@ function coding() {
       button(display, 'Test in local container', async () => {
         const test = await api(
           'code/test',
-          JSON.stringify({ patch: out.patch }),
+          JSON.stringify({ patch: out.patch, base: out.base }),
           'application/json',
         );
         el(display, 'strong', test.passed ? 'Test suite passed' : 'Test suite failed');
@@ -1135,7 +1138,7 @@ function coding() {
           return;
         const result = await api(
           'code/publish',
-          JSON.stringify({ file: target, patch: out.patch, approve: true }),
+          JSON.stringify({ file: target, patch: out.patch, base: out.base, approve: true }),
           'application/json',
         );
         const link = el(display, 'a', 'Open draft pull request');

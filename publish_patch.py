@@ -2,15 +2,13 @@
 
 import argparse
 import ast
-import base64
 import json
 from pathlib import Path
 import secrets
 import subprocess
 import tempfile
-import urllib.parse
 
-from coding import git, REMOTES, ALLOWED
+from coding import git, REMOTES, selected_paths
 
 REPO = "Abia2746/Al-Ilm-"
 
@@ -38,74 +36,85 @@ def publish(root, filename, patch, client=github):
         not in REMOTES
     ):
         raise ValueError("Only the Al-Ilm repository is authorised.")
-    path = Path(filename)
-    if (
-        path.is_absolute()
-        or ".." in path.parts
-        or any(p.startswith((".", "-")) for p in path.parts)
-        or path.suffix not in ALLOWED
-    ):
-        raise ValueError("Choose a source file.")
+    files = selected_paths(filename)
     head = git(root, "rev-parse", "HEAD").strip()
     if client("git/ref/heads/main")["object"]["sha"] != head:
         raise ValueError("Review the patch against the current main commit.")
-    blob = git(root, "rev-parse", head + ":" + filename).strip()
+    entries = []
     with tempfile.TemporaryDirectory() as directory:
         git(directory, "init", "-q")
-        target = Path(directory) / filename
-        target.parent.mkdir(parents=True, exist_ok=True)
-        original = subprocess.run(
-            ["git", "-C", str(root), "cat-file", "blob", blob],
-            capture_output=True,
-            check=True,
-        ).stdout
-        target.write_bytes(original)
-        git(directory, "add", "--", filename)
+        modes = {}
+        for file in files:
+            line = git(root, "ls-tree", head, "--", file)
+            if not line:
+                raise ValueError("Select tracked files from the base commit.")
+            mode, kind, blob = line.split("\t")[0].split()
+            if kind != "blob" or mode not in ("100644", "100755"):
+                raise ValueError("Select regular files.")
+            modes[file] = mode
+            target = Path(directory) / file
+            target.parent.mkdir(exist_ok=True, parents=True)
+            target.write_bytes(
+                subprocess.run(
+                    ["git", "-C", str(root), "cat-file", "blob", blob],
+                    capture_output=True,
+                    check=True,
+                ).stdout
+            )
+            if mode == "100755":
+                target.chmod(0o755)
+        git(directory, "add", ".")
+        base = git(directory, "write-tree").strip()
         git(directory, "apply", "--index", "--check", "-", stdin=patch)
         git(directory, "apply", "--index", "-", stdin=patch)
-        if git(directory, "diff", "--cached", "--name-only", "-z").split("\0") != [
-            filename,
-            "",
-        ]:
-            raise ValueError("The patch must change exactly the selected file.")
-        if (
-            not target.is_file()
-            or target.is_symlink()
-            or target.stat().st_size > 200000
-        ):
-            raise ValueError("Invalid replacement.")
-        content = target.read_bytes()
-        if content == original:
-            raise ValueError("No content change.")
-        if path.suffix == ".py":
-            ast.parse(content)
-        if path.suffix in {".js", ".mjs"}:
-            subprocess.run(
-                ["node", "--check", str(target)],
-                check=True,
-                capture_output=True,
-                timeout=15,
+        changed = git(directory, "diff", "--cached", base, "--name-only", "-z").split(
+            "\0"
+        )[:-1]
+        if not changed or set(changed) - set(files):
+            raise ValueError("Patch exceeds the selected file scope.")
+        for file in changed:
+            target = Path(directory) / file
+            if (
+                target.is_symlink()
+                or not target.is_file()
+                or target.stat().st_size > 200000
+            ):
+                raise ValueError("Invalid replacement.")
+            content = target.read_bytes()
+            if target.suffix == ".py":
+                ast.parse(content)
+            if target.suffix in {".js", ".mjs"}:
+                subprocess.run(
+                    ["node", "--check", str(target)],
+                    check=True,
+                    capture_output=True,
+                    timeout=15,
+                )
+            entries.append(
+                {
+                    "path": file,
+                    "mode": modes[file],
+                    "type": "blob",
+                    "content": content.decode(),
+                }
             )
     branch = "al-ilm/review-" + secrets.token_hex(8)
-    client("git/refs", {"ref": "refs/heads/" + branch, "sha": head})
+    title = "Update " + ", ".join(changed)
+    base_tree = git(root, "rev-parse", head + "^{tree}").strip()
+    tree = client("git/trees", {"base_tree": base_tree, "tree": entries})
+    commit = client(
+        "git/commits", {"message": title, "tree": tree["sha"], "parents": [head]}
+    )
+    client("git/refs", {"ref": "refs/heads/" + branch, "sha": commit["sha"]})
     try:
-        client(
-            "contents/" + urllib.parse.quote(filename),
-            {
-                "message": "Update " + filename,
-                "content": base64.b64encode(content).decode(),
-                "branch": branch,
-                "sha": blob,
-            },
-        )
         return client(
             "pulls",
             {
-                "title": "Review update to " + filename,
+                "title": title[:240],
                 "head": branch,
                 "base": "main",
                 "draft": True,
-                "body": "Single-file change prepared in Al-ʿIlm. Patch application checked against main. Review behavior and run the project tests before merging.",
+                "body": "Reviewed scoped patch prepared in Al-ʿIlm. Patch application and applicable syntax checks passed. Verify behavior before merging.",
             },
         )["html_url"]
     except Exception as exc:

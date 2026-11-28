@@ -111,6 +111,8 @@ class PublishPatch(unittest.TestCase):
                 calls.append((route, payload))
                 if route == "git/ref/heads/main":
                     return {"object": {"sha": head}}
+                if route in ("git/trees", "git/commits"):
+                    return {"sha": "object"}
                 if route == "pulls":
                     return {"html_url": "fixture"}
                 return {}
@@ -151,3 +153,64 @@ class CodeTestWorkspace(unittest.TestCase):
             prepared_tree(root, patch, Path(dest))
             self.assertFalse((Path(dest) / ".env").exists())
             self.assertIn("x=2", (Path(dest) / "chat.mjs").read_text())
+
+
+class MultiFilePatch(unittest.TestCase):
+    def test_one_commit_for_both_files_and_scope_enforcement(self):
+        from publish_patch import publish
+        from coding import selected_paths
+
+        with tempfile.TemporaryDirectory() as d:
+            git(d, "init", "-q")
+            git(d, "remote", "add", "origin", "git@github.com:Abia2746/Al-Ilm-.git")
+            files = ["a.mjs", "b.mjs"]
+            for f in files:
+                (Path(d) / f).write_text('export const label="blue";\n')
+            git(d, "add", ".")
+            git(
+                d,
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "-qm",
+                "Initial",
+            )
+            values = {f: 'export const label="green";\n' for f in files}
+            with (
+                patch("coding.models", return_value=[(1, "local")]),
+                patch(
+                    "coding.ollama",
+                    side_effect=[{}, {"message": {"content": json.dumps(values)}}],
+                ),
+            ):
+                change = propose(d, files, "Change both labels.")
+            calls = []
+
+            def api(route, payload=None):
+                calls.append((route, payload))
+                if route == "git/ref/heads/main":
+                    return {"object": {"sha": git(d, "rev-parse", "HEAD").strip()}}
+                return {"sha": "test", "html_url": "test-pr"}
+
+            self.assertEqual(publish(d, files, change, api), "test-pr")
+            self.assertEqual(
+                [r for r, p in calls],
+                ["git/ref/heads/main", "git/trees", "git/commits", "git/refs", "pulls"],
+            )
+            self.assertEqual(
+                {e["path"]: e["content"] for e in calls[1][1]["tree"]}, values
+            )
+            self.assertEqual(len(calls[2][1]["parents"]), 1)
+            for bad in [
+                ["a.mjs", "a.mjs"],
+                ["../secret.md"],
+                [".github/workflows/x.js"],
+            ]:
+                with self.assertRaises(ValueError):
+                    selected_paths(bad)
+            calls.clear()
+            with self.assertRaises((ValueError, subprocess.CalledProcessError)):
+                publish(d, ["a.mjs"], change, api)
+            self.assertEqual([r for r, p in calls], ["git/ref/heads/main"])

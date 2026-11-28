@@ -135,3 +135,21 @@ class LiveModel(unittest.TestCase):
             )
             self.assertIn("+Green", patch)
             self.assertEqual(p.read_text(), "Blue\n")
+
+    def test_coordinated_changes(self):
+        with tempfile.TemporaryDirectory() as d:
+            git(d, "init", "-q")
+            git(d, "remote", "add", "origin", "git@github.com:Abia2746/Al-Ilm-.git")
+            files = ["label.md", "summary.md"]
+            for f in files:
+                (Path(d) / f).write_text("Blue\n")
+            git(d, "add", ".")
+            changes = propose(
+                d,
+                files,
+                "In both files replace the only word Blue with Green. Each file must contain only Green.",
+            )
+            git(d, "apply", "-", stdin=changes)
+            self.assertEqual(
+                [(Path(d) / f).read_text().strip() for f in files], ["Green", "Green"]
+            )

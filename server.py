@@ -428,7 +428,7 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/code/publish",
                 "/api/code/test",
             ):
-                from coding import propose
+                from coding import propose, git
                 from publish_patch import publish
 
                 root = os.getenv("ALILM_CHECKOUT")
@@ -437,6 +437,9 @@ class Handler(BaseHTTPRequestHandler):
                         "Choose a checkout on the host with ALILM_CHECKOUT."
                     )
                 payload = json.loads(data)
+                head = git(root, "rev-parse", "HEAD").strip()
+                if payload.get("base") and payload["base"] != head:
+                    raise ValueError("Checkout changed. Prepare the patch again.")
                 if self.path.endswith("/test"):
                     from code_tests import sandbox_tests
 
@@ -447,7 +450,10 @@ class Handler(BaseHTTPRequestHandler):
                         or not payload["task"].strip()
                     ):
                         raise ValueError("Describe the change.")
-                    result = {"patch": propose(root, payload["file"], payload["task"])}
+                    result = {
+                        "patch": propose(root, payload["file"], payload["task"]),
+                        "base": head,
+                    }
                 else:
                     if payload.get("approve") is not True:
                         raise ValueError(
