@@ -46,27 +46,61 @@ export async function loadDevice(file) {
     throw Error('Device model could not load: ' + err.message);
   }
 }
-export async function deviceChat(messages, mode, signal, onDelta) {
-  if (!runtime) throw Error('Load a device model first.');
-  const stream = await runtime.createChatCompletion({
-    messages,
-    stream: true,
-    abortSignal: signal,
-    max_tokens: { Auto: 128, Instant: 96, Medium: 160, High: 256, 'Extra High': 384 }[mode],
-    temperature: 0,
-  });
-  let answer = '';
-  for await (const packet of stream) {
-    const text = packet.choices?.[0]?.delta?.content;
-    if (text) {
-      answer += text;
-      onDelta(text);
-    }
+export async function reviewAnswer({messages, mode, signal, generate, onDelta=()=>{}, onStage=()=>{}}) {
+  const check = () => { if (signal?.aborted) throw new DOMException('Stopped','AbortError'); };
+  check();
+  if (mode !== 'High' && mode !== 'Extra High') return {answer: await generate(messages,mode,onDelta), review:'not requested'};
+  onStage('Drafting');
+  const draft = await generate(messages,mode,()=>{});
+  check();
+  onStage('Reviewing draft');
+  let answer=draft, review='draft retained';
+  try {
+    const revision = await generate([
+      ...messages,
+      {role:'assistant',content:draft},
+      {role:'user',content:'Review your previous answer against my original request and supplied context. Correct factual, mathematical or logical mistakes, contradictions and unsupported claims. Keep correct details, requested code and formatting. Do not invent sources or claim tools were run. Return only the complete improved answer, not a critique or a description of your process. If unsure, state uncertainty.'}
+    ],mode,()=>{});
+    check();
+    // Basic structural safeguards, not a correctness test.
+    const fences = text => (text.match(/^```/gm)||[]).length;
+    const usable = revision.trim().length >= Math.min(draft.trim().length * 0.55, 600)
+      && fences(revision)%2===0
+      && (!fences(draft) || fences(revision)>=fences(draft))
+      && !/^(?:here (?:is|are) (?:my|the) (?:critique|review)|critique:|review notes:)/i.test(revision.trim());
+    if(usable){answer=revision;review='model reviewed';}
+  } catch(err) {
+    if (signal?.aborted || err?.name==='AbortError') throw err;
+    review='review unavailable; draft retained';
   }
-  if (signal.aborted) throw new DOMException('Stopped', 'AbortError');
-  if (!answer.trim()) throw Error('Device model returned no answer.');
+  check();
+  onStage('Final answer');
+  onDelta(answer);
+  return {answer,review};
+}
+
+export async function deviceChat(messages, mode, signal, onDelta, onStage) {
+  if (!runtime) throw Error('Load a device model first.');
+  const generate = async (input, effort, emit) => {
+    const stream = await runtime.createChatCompletion({
+      messages: input,
+      stream: true,
+      abortSignal: signal,
+      max_tokens: { Auto: 128, Instant: 96, Medium: 160, High: 256, 'Extra High': 384 }[effort],
+      temperature: 0,
+    });
+    let answer = '';
+    for await (const packet of stream) {
+      const text = packet.choices?.[0]?.delta?.content;
+      if (text) { answer += text; emit(text); }
+    }
+    if (signal?.aborted) throw new DOMException('Stopped', 'AbortError');
+    if (!answer.trim()) throw Error('Device model returned no answer.');
+    return answer;
+  };
+  const {answer, review} = await reviewAnswer({messages, mode, signal, generate, onDelta, onStage});
   return {
-    model: modelName + ' · on device',
+    model: modelName + ' · on device' + (review === 'not requested' ? '' : ' · ' + review),
     response: JSON.stringify({ blocks: [{ type: 'paragraph', text: answer }] }),
   };
 }
