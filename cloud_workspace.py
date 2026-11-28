@@ -72,6 +72,12 @@ def prepare_runtime(dest):
 
 def dispatch(req):
     route = req["path"]
+    if route == "github/read":
+        from repository_reader import read_repository
+        payload = req.get("body")
+        if not isinstance(payload, str) or len(payload) > 4000:
+            raise ValueError("Invalid repository request.")
+        return {"json": read_repository(json.loads(payload))}
     if route == "web/read":
         from web_reader import read_website
         payload = req.get("body")
