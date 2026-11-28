@@ -3,25 +3,45 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#183e36" />
+    <meta name="theme-color" content="#242426" />
     <title>Al-ʿIlm · Workspace</title>
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
-    <header><b>Al-ʿIlm</b><span>Private workspace</span></header>
-    <div class="layout">
-      <aside>
-        <label for="project">Project</label
-        ><select id="project"></select
-        ><button id="new-project">New project</button>
-        <nav aria-label="Workspace"></nav>
-      </aside>
-      <main>
-        <h1 id="title"></h1>
-        <p role="status" id="status"></p>
+    <header class="appbar">
+      <button id="history-open" aria-label="Conversation history" aria-haspopup="dialog">☰</button>
+      <b>Al-ʿIlm</b>
+      <button id="model-open" aria-haspopup="dialog">Model</button>
+      <button id="fresh-chat" aria-label="New chat" title="New chat">New chat</button>
+    </header>
+    <dialog id="history" aria-label="Conversation history">
+      <button class="dismiss" aria-label="Close history">×</button>
+      <label for="project">Project</label
+      ><select id="project"></select
+      ><button id="new-project">New project</button>
+      <div id="sessions"></div>
+    </dialog>
+    <dialog id="toolbox" aria-label="Choose a tool">
+      <button class="dismiss" aria-label="Close tools">×</button>
+      <h2>Tools</h2>
+      <nav aria-label="Workspace"></nav>
+    </dialog>
+    <dialog id="preferences" aria-label="Chat settings">
+      <button class="dismiss" aria-label="Close chat settings">×</button>
+      <h2>Chat settings</h2>
+      <div id="chat-settings"></div>
+    </dialog>
+    <main class="canvas">
+      <p role="status" id="status"></p>
+      <div id="conversation"></div>
+      <section id="tool-surface" hidden>
+        <div class="tool-heading">
+          <h2 id="title" tabindex="-1"></h2>
+          <button id="tool-close" aria-label="Close tool">×</button>
+        </div>
         <div id="panel"></div>
-      </main>
-    </div>
+      </section>
+    </main>
     <script type="module" src="./workspace.mjs"></script>
   </body>
 </html>

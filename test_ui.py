@@ -33,12 +33,33 @@ class WorkspaceBrowser(unittest.TestCase):
             viewport={"width": 768, "height": 1024}, has_touch=True
         )
         self.page.goto("http://127.0.0.1:" + str(self.http.server_port))
-        self.page.get_by_role("heading", name="Chat", exact=True).wait_for()
+        self.page.get_by_label("Message", exact=True).wait_for()
 
     def tearDown(self):
         self.page.close()
 
     def click(self, name):
+        if name in {
+            "Work",
+            "Past papers",
+            "Source research",
+            "Active recall",
+            "Notebook",
+            "Tasks",
+            "Data analysis",
+            "Coding",
+            "Reading pane",
+            "Voice",
+            "Images",
+            "Artifacts",
+            "Settings",
+            "Attach a document",
+        }:
+            self.page.get_by_role("button", name="Add files and tools").click()
+        if name == "New project":
+            self.click("Conversation history")
+        if name == "Chat":
+            name = "Close tool"
         self.page.get_by_role("button", name=name, exact=True).click()
 
     def fill(self, name, value):
@@ -60,6 +81,12 @@ class WorkspaceBrowser(unittest.TestCase):
         self.page.reload()
         self.click("Past papers")
         self.page.get_by_role("heading", name="Memory", exact=True).wait_for()
+        self.click("Discuss in chat")
+        draft = self.page.get_by_label("Message", exact=True).input_value()
+        self.assertIn("Explain memory", draft)
+        self.assertIn("Example paper", draft)
+        self.assertNotIn("Credit relevant theory", draft)
+        self.click("Past papers")
         self.fill("Filter by topic, year, marks or paper code", "1999")
         self.assertEqual(self.page.locator("article").count(), 0)
 
@@ -136,6 +163,7 @@ class WorkspaceBrowser(unittest.TestCase):
         self.page.once("dialog", lambda d: d.accept("Revision"))
         self.click("New project")
         self.assertEqual(self.page.locator("article").count(), 0)
+        self.click("Conversation history")
         self.page.get_by_label("Project", exact=True).select_option("0")
         self.fill("Note 1", "Edited")
         self.click("Save edit")
@@ -253,9 +281,11 @@ class WorkspaceBrowser(unittest.TestCase):
         self.assertEqual(self.page.locator("math msup").first.text_content(), "x2")
         self.assertNotIn("Private memory", payloads[0]["messages"][-1]["content"])
         self.assertIn("Use short paragraphs", payloads[0]["messages"][-1]["content"])
+        self.click("Chat options")
         self.page.get_by_label("Project notes").select_option(
             label="Include notes with this message"
         )
+        self.click("Close chat settings")
         self.fill("Message", "Follow up")
         self.click("Send to local model")
         self.page.get_by_text("Follow up", exact=True).wait_for()
@@ -344,10 +374,10 @@ class WorkspaceBrowser(unittest.TestCase):
         self.fill("Message", "First topic")
         self.click("Send to local model")
         self.page.get_by_text("A response", exact=True).wait_for()
-        self.page.get_by_text("Conversations", exact=True).click()
+        self.click("Conversation history")
         self.click("New conversation")
         self.assertEqual(self.page.locator("article.message").count(), 0)
-        self.page.get_by_text("Conversations", exact=True).click()
+        self.click("Conversation history")
         self.click("First topic")
         self.page.get_by_text("A response", exact=True).wait_for()
 
@@ -370,6 +400,7 @@ class WorkspaceBrowser(unittest.TestCase):
         self.assertEqual(
             self.page.get_by_label("Note 1").input_value(), "Restored idea"
         )
+        self.click("Conversation history")
         self.page.get_by_label("Project", exact=True).select_option("0")
         self.assertEqual(self.page.locator("article").count(), 0)
 
@@ -402,7 +433,7 @@ class WorkspaceBrowser(unittest.TestCase):
             )
 
         self.page.route("**/api/chat", respond)
-        self.page.get_by_text("Attach a document", exact=True).click()
+        self.click("Attach a document")
         self.page.get_by_label("Import TXT, PDF or Office file").set_input_files(
             {
                 "name": "note.docx",
@@ -435,7 +466,7 @@ class WorkspaceBrowser(unittest.TestCase):
         self.assertEqual(self.page.get_by_label("Document text").input_value(), "")
         self.click("Chat")
         self.click("Branch from this reply")
-        self.page.get_by_text("Explain retrieval (branch)", exact=True).click()
+        self.click("Conversation history")
         self.fill("Search saved conversations", "unmatched")
         self.assertEqual(
             self.page.get_by_role(
@@ -446,9 +477,11 @@ class WorkspaceBrowser(unittest.TestCase):
         self.fill("Search saved conversations", "strengthens")
         self.page.get_by_role("button", name="Explain retrieval", exact=True).wait_for()
         self.click("New conversation")
+        self.click("Chat options")
         self.page.get_by_label("Previous project conversations").select_option(
             "Find relevant past messages"
         )
+        self.click("Close chat settings")
         self.fill("Message", "What strengthens recall?")
         self.click("Send to local model")
         self.page.get_by_text("Sources used in this message").click()
@@ -622,6 +655,7 @@ class WorkspaceBrowser(unittest.TestCase):
         self.fill("Skill instructions", "Ask about retrieval before giving a hint.")
         self.click("Save skill")
         self.click("Chat")
+        self.click("Chat options")
         self.page.get_by_label("Chat skill", exact=True).select_option("Recall coach")
         messages = []
 
@@ -647,6 +681,7 @@ class WorkspaceBrowser(unittest.TestCase):
             )
 
         self.page.route("**/api/chat", respond)
+        self.click("Close chat settings")
         self.fill("Message", "Help me study")
         self.click("Send to local model")
         self.page.get_by_text("What can you recall?").wait_for()

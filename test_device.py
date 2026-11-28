@@ -27,6 +27,7 @@ class DeviceChat(unittest.TestCase):
                     requests = []
                     page.on("request", lambda r: requests.append((r.method, r.url)))
                     page.goto("http://127.0.0.1:" + str(server.server_port))
+                    page.get_by_role("button", name="Add files and tools").click()
                     page.get_by_role("button", name="Settings", exact=True).click()
                     page.get_by_label("Local GGUF model").set_input_files(
                         str(Path(os.environ["ALILM_DEVICE_GGUF"]).resolve())
@@ -41,7 +42,7 @@ class DeviceChat(unittest.TestCase):
                     self.assertIn(
                         "Device model ready", page.get_by_role("status").text_content()
                     )
-                    page.get_by_role("button", name="Chat", exact=True).click()
+                    page.get_by_role("button", name="Close tool", exact=True).click()
                     page.get_by_label("Message", exact=True).fill(
                         "What is the capital of France? Give only the name."
                     )

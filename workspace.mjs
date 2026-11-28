@@ -233,29 +233,38 @@ function blockText(blocks) {
     )
     .join('\n\n');
 }
+let conversationProject;
 function chat() {
   const p = project();
-  const sessions = el(panel, 'details');
+  conversationProject = p;
+  const panel = $('conversation');
+  panel.dataset.turns = String(p.chat.length);
+  panel.replaceChildren();
+  $('chat-settings').replaceChildren();
+  $('sessions').replaceChildren();
+  const sessions = el($('sessions'), 'div');
   sessions.className = 'conversation-index';
-  el(sessions, 'summary', p.chatTitle || 'Conversations');
+  el(sessions, 'h2', p.chatTitle || 'Conversations');
   const threadName = input(sessions, 'Conversation title', 'text', p.chatTitle || '');
   button(sessions, 'Rename conversation', () => {
     p.chatTitle = needed(threadName);
     save();
-    show(active);
+    show('Chat');
   });
-  button(sessions, 'New conversation', () => {
+  const newThread = button(sessions, 'New conversation', () => {
     if (busy) throw Error('Finish or stop the current response first.');
     if (p.chat.length)
       (p.threads ??= []).push({
         title: p.chatTitle || p.chat[0].content.slice(0, 60),
         chat: p.chat,
       });
+    p.draft = '';
     p.chat = [];
     p.chatTitle = '';
     save();
-    show(active);
+    show('Chat');
   });
+  $('fresh-chat').onclick = () => newThread.click();
   const search = input(sessions, 'Search saved conversations', 'search');
   const saved = el(sessions, 'div');
   function matchingThreads() {
@@ -275,10 +284,11 @@ function chat() {
         p.threads = p.threads.filter((t) => t !== thread);
         if (p.chat.length)
           p.threads.push({ title: p.chatTitle || p.chat[0].content.slice(0, 60), chat: p.chat });
+        p.draft = '';
         p.chat = thread.chat;
         p.chatTitle = thread.title;
         save();
-        show(active);
+        show('Chat');
       });
     }
   }
@@ -300,7 +310,7 @@ function chat() {
         p.chat = p.chat.slice(0, p.chat.indexOf(m) + 1);
         p.chatTitle = original + ' (branch)';
         save();
-        show(active);
+        show('Chat');
       });
       button(a, 'Read aloud', () => readAloud(blockText(m.blocks)));
       button(a, 'Save as editable page', () => {
@@ -338,24 +348,18 @@ function chat() {
         button(b, 'Start suggested review', () => show('Active recall'));
       }
     }
-    const shortcuts = el(thread, 'div');
-    shortcuts.className = 'actions';
-    for (const [label, page] of [
-      ['Index a past paper', 'Past papers'],
-      ['Find a source', 'Source research'],
-      ['Review due cards', 'Active recall'],
-    ])
-      button(shortcuts, label, () => show(page));
+    el(thread, 'h1', 'What would you like to explore?').className = 'welcome';
   }
   const composer = el(panel, 'div');
   composer.className = 'composer';
+  const prefs = $('chat-settings');
   if (window.alIlmCloud && !deviceModel()) {
     el(
-      composer,
+      prefs,
       'small',
       'Chat runs on this device. Download the 271 MB starter model once, or choose your own GGUF in Settings.',
     );
-    button(composer, 'Load free chat model', async () => {
+    button(prefs, 'Load free chat model', async () => {
       status.textContent = 'Preparing browser runtime…';
       await window.alIlmCloud.runtime();
       const url =
@@ -378,9 +382,21 @@ function chat() {
     });
   }
   const q = input(composer, 'Message');
-  q.placeholder = 'Ask a question or work through an idea…';
-  q.rows = 3;
-  const options = el(composer, 'div');
+  q.placeholder = 'Ask Al-ʿIlm…';
+  q.value = p.draft || '';
+  q.oninput = () => {
+    p.draft = q.value;
+    save();
+  };
+  const bar = el(composer, 'div');
+  bar.className = 'compose-bar';
+  const plus = button(bar, '＋', () => $('toolbox').showModal());
+  plus.setAttribute('aria-label', 'Add files and tools');
+  plus.title = 'Add files and tools';
+  const tune = button(bar, 'Chat options', openPreferences);
+  tune.className = 'tune';
+  q.rows = 2;
+  const options = el(prefs, 'div');
   options.className = 'chat-options';
   const budget = el(options, 'div'),
     context = el(options, 'div');
@@ -389,8 +405,17 @@ function chat() {
     'Exclude notes',
     'Include notes with this message',
   ]);
-  const skills = projectSkills(p);
+  let skills = projectSkills(p);
   const skill = choice(context, 'Chat skill', ['None', ...skills.map((s) => s.name)]);
+  function openPreferences() {
+    skills = projectSkills(p);
+    skill.replaceChildren(
+      ...['None', ...skills.map((item) => item.name)].map((name) => new Option(name)),
+    );
+    skill.selectedIndex = skills.findIndex((item) => item.name === p.activeSkill) + 1;
+    $('preferences').showModal();
+  }
+  $('model-open').onclick = openPreferences;
   skill.selectedIndex = skills.findIndex((s) => s.name === p.activeSkill) + 1;
   skill.onchange = () => {
     p.activeSkill = skills[skill.selectedIndex - 1]?.name || '';
@@ -402,6 +427,7 @@ function chat() {
   ]);
   const attach = el(composer, 'details');
   el(attach, 'summary', 'Attach a document');
+  attach.hidden = true;
   const attachment = input(attach, 'Document excerpt for this message');
   importer(attach, attachment);
   const send = button(
@@ -410,6 +436,11 @@ function chat() {
     async () => {
       if (busy) return;
       const prompt = needed(q);
+      if (window.alIlmCloud && !deviceModel()) {
+        $('preferences').showModal();
+        status.textContent = 'Load a model to send your message.';
+        return;
+      }
       const memoryHits = prior.selectedIndex
         ? evidence(
             prompt,
@@ -467,6 +498,7 @@ function chat() {
             },
           },
         });
+        p.draft = '';
         p.chat.push(
           {
             role: 'user',
@@ -478,7 +510,10 @@ function chat() {
         );
         save();
         busy = false;
-        if (p === project() && active === 'Chat') show(active);
+        if (p === project()) {
+          if (active === 'Chat') show('Chat');
+          else chat();
+        }
       } catch (err) {
         if (err.name === 'AbortError')
           throw Error('Response stopped. Your message is still in the composer.');
@@ -495,6 +530,10 @@ function chat() {
     },
     true,
   );
+  bar.append(send);
+  send.setAttribute('aria-label', 'Send to local model');
+  send.title = 'Send message';
+  send.textContent = '↑';
   send.id = 'send-chat';
   send.disabled = busy;
   q.onkeydown = (e) => {
@@ -504,7 +543,7 @@ function chat() {
     }
   };
   el(
-    composer,
+    prefs,
     'small',
     deviceModel()
       ? 'On-device model · ' + deviceModel()
@@ -862,6 +901,14 @@ function papers() {
       );
       el(a, 'h2', row.topic);
       note(a, row.text);
+      button(a, 'Discuss in chat', () => {
+        const message = $('conversation').querySelector('.composer > textarea');
+        message.value = [message.value.trim(), paper.title + ' · Q' + row.id + '\n' + row.text]
+          .filter(Boolean)
+          .join('\n\n');
+        message.dispatchEvent(new Event('input'));
+        $('tool-close').click();
+      });
       const d = el(a, 'details');
       el(d, 'summary', 'Practise and compare');
       const draft = input(d, 'Your answer', 'textarea', row.draft || '');
@@ -926,7 +973,7 @@ function research() {
     },
     true,
   );
-  const q = input(panel, 'Search source passages', 'search'),
+  const q = input(panel, 'Search source passages', 'search', p.draft || ''),
     out = el(panel, 'div');
   button(panel, 'Find evidence', () => {
     out.replaceChildren();
@@ -1949,7 +1996,7 @@ const runningWork = new Set();
 function work() {
   const p = project(),
     records = (p.workRuns ??= []);
-  const goal = input(panel, 'Research or revision question', 'text');
+  const goal = input(panel, 'Research or revision question', 'text', p.draft || '');
   goal.maxLength = 300;
   const scope = choice(panel, 'Source scope', [
     'This project only',
@@ -1966,6 +2013,7 @@ function work() {
   );
   const output = el(panel, 'div');
   async function run(job) {
+    const transcript = p.chat;
     if (runningWork.has(job.id)) return;
     runningWork.add(job.id);
     job.error = '';
@@ -2030,7 +2078,17 @@ function work() {
           workId: job.id,
         };
         (p.pages ??= []).push(page);
+        transcript.push(
+          { role: 'user', content: job.goal },
+          {
+            role: 'assistant',
+            model: 'Work',
+            blocks: [{ type: 'paragraph', text: page.body.slice(0, 16000) }],
+          },
+        );
+        if (p.draft === job.goal) p.draft = '';
         checkpoint(3);
+        if (project() === p && p.chat === transcript) chat();
       }
     } catch (err) {
       job.error = err.message;
@@ -2115,16 +2173,23 @@ const pages = {
   Settings: settings,
 };
 function show(name) {
+  for (const d of document.querySelectorAll('dialog[open]')) d.close();
   leaveView();
   leaveView = () => {};
   active = name;
   panel.replaceChildren();
   status.textContent = '';
-  $('title').textContent = name;
-  document
-    .querySelectorAll('nav button')
-    .forEach((n) => n.setAttribute('aria-current', n.textContent === name ? 'page' : 'false'));
-  pages[name]();
+  const tool = name !== 'Chat';
+  $('tool-surface').hidden = !tool;
+  document.body.classList.toggle('using-tool', tool);
+  if (name === 'Chat') chat();
+  else {
+    if (!$('conversation').firstChild || conversationProject !== project()) chat();
+    $('title').textContent = name;
+    pages[name]();
+    $('title').focus({ preventScroll: true });
+    $('tool-surface').scrollIntoView({ block: 'nearest' });
+  }
   remind();
 }
 function projects() {
@@ -2137,6 +2202,7 @@ function projects() {
 }
 $('project').onchange = (e) => {
   data.selected = Number(e.target.value);
+  $('conversation').replaceChildren();
   save();
   show(active);
 };
@@ -2145,13 +2211,37 @@ $('new-project').onclick = () => {
   if (name) {
     data.projects.push(fresh(name));
     data.selected = data.projects.length - 1;
+    $('conversation').replaceChildren();
     save();
     projects();
     show(active);
   }
 };
+for (const close of document.querySelectorAll('.dismiss'))
+  close.onclick = () => close.closest('dialog').close();
+$('history-open').onclick = () => $('history').showModal();
+
+$('tool-close').onclick = () => {
+  leaveView();
+  leaveView = () => {};
+  active = 'Chat';
+  panel.replaceChildren();
+  $('tool-surface').hidden = true;
+  document.body.classList.remove('using-tool');
+  status.textContent = '';
+  // Refresh shared conversation data after a tool returns, retaining pending text and attachments.
+  if ($('conversation').dataset.turns !== String(project().chat.length)) chat();
+  $('conversation').querySelector('textarea').focus();
+};
+button(document.querySelector('nav'), 'Attach a document', () => {
+  $('toolbox').close();
+  const attach = document.querySelector('.composer details');
+  attach.hidden = false;
+  attach.open = true;
+  attach.querySelector('textarea').focus();
+});
 for (const name of Object.keys(pages))
-  button(document.querySelector('nav'), name, () => show(name));
+  if (name !== 'Chat') button(document.querySelector('nav'), name, () => show(name));
 projects();
 show('Chat');
 setInterval(remind, 30000);

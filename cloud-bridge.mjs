@@ -14,6 +14,17 @@ addEventListener('message', (event) => {
   if (reply && pending?.id === reply.id) pending.resolve(reply);
 });
 post('streamlit:componentReady', { apiVersion: 1 });
+function sizeCanvas() {
+  let height = 600;
+  try {
+    height = parent.visualViewport?.height || parent.innerHeight || height;
+  } catch {}
+  document.documentElement.style.setProperty('--app-height', Math.max(300, height - 96) + 'px');
+}
+sizeCanvas();
+try {
+  parent.visualViewport?.addEventListener('resize', sizeCanvas);
+} catch {}
 const height = () =>
   post('streamlit:setFrameHeight', {
     height: Math.ceil(document.body.getBoundingClientRect().height) + 20,

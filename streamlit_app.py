@@ -16,6 +16,11 @@ st.set_page_config(
 )
 
 
+st.html(
+    '<style>[data-testid="stMainBlockContainer"]{max-width:100%;padding:3.5rem 0 0} iframe[title*="al_ilm_workspace"]{display:block;width:100%}</style>'
+)
+
+
 @st.cache_resource
 def assets():
     dest = Path(tempfile.mkdtemp(prefix="al-ilm-ui-"))
