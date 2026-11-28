@@ -38,13 +38,28 @@ export async function loadDevice(file) {
   );
   try {
     engine.setCompat({ wasm: new URL('./device-runtime/compat.wasm', import.meta.url).href });
-    await engine.loadModel([file], { n_ctx: 1024, n_threads: 1, n_gpu_layers: 0 });
+    // A 2K context leaves room for useful code. Device support and RAM still limit it.
+    await engine.loadModel([file], { n_ctx: 2048, n_threads: 1, n_gpu_layers: 0 });
     runtime = engine;
     modelName = file.name;
   } catch (err) {
     await engine.exit().catch(() => {});
     throw Error('Device model could not load: ' + err.message);
   }
+}
+export function codingRequest(messages) {
+  const last=messages.filter(m=>m.role==='user').at(-1)?.content||'';
+  const current=/\b(?:code|coding|programming|debug|traceback|stack trace|syntax error|refactor|function|script|python|javascript|typescript|html|css|sql|github|repository|api|react|streamlit|unit test|build (?:an? |my |the )?(?:app|website|web app))\b/i;
+  if(current.test(last)||/```/.test(last))return true;
+  if(/^\s*(?:fix|continue|finish|improve|add|change|update|rewrite|explain|why|it|that|this|now|next|yes|what about)\b/i.test(last)){
+    return messages.slice(-5,-1).some(m=>current.test(m.content)||/```/.test(m.content));
+  }
+  return false;
+}
+export function generationBudget(effort,coding=false) {
+  const standard={Auto:128,Instant:96,Medium:160,High:256,'Extra High':384};
+  const code={Auto:512,Instant:256,Medium:384,High:640,'Extra High':768};
+  return (coding?code:standard)[effort]||128;
 }
 export async function reviewAnswer({messages, mode, signal, generate, onDelta=()=>{}, onStage=()=>{}}) {
   const check = () => { if (signal?.aborted) throw new DOMException('Stopped','AbortError'); };
@@ -81,12 +96,13 @@ export async function reviewAnswer({messages, mode, signal, generate, onDelta=()
 
 export async function deviceChat(messages, mode, signal, onDelta, onStage) {
   if (!runtime) throw Error('Load a device model first.');
+  const isCoding = codingRequest(messages);
   const generate = async (input, effort, emit) => {
     const stream = await runtime.createChatCompletion({
       messages: input,
       stream: true,
       abortSignal: signal,
-      max_tokens: { Auto: 128, Instant: 96, Medium: 160, High: 256, 'Extra High': 384 }[effort],
+      max_tokens: generationBudget(effort, isCoding),
       temperature: 0,
     });
     let answer = '';
@@ -98,7 +114,11 @@ export async function deviceChat(messages, mode, signal, onDelta, onStage) {
     if (!answer.trim()) throw Error('Device model returned no answer.');
     return answer;
   };
-  const {answer, review} = await reviewAnswer({messages, mode, signal, generate, onDelta, onStage});
+  const input = isCoding ? [
+    {role:'system',content:'You are a programming assistant. Write real code in fenced Markdown with a language label. For debugging, explain the actual cause using the supplied evidence, then give the corrected code and a test or usage example. Preserve existing requirements. Prefer complete runnable small examples over placeholders. State missing files or dependencies and never claim to have run tests or modified a repository when you have not. If output is too long, provide a complete smaller part and label remaining work.'},
+    ...messages.filter(m=>m.role!=='system')
+  ] : messages;
+  const {answer, review} = await reviewAnswer({messages:input, mode, signal, generate, onDelta, onStage});
   return {
     model: modelName + ' · on device' + (review === 'not requested' ? '' : ' · ' + review),
     response: JSON.stringify({ blocks: [{ type: 'paragraph', text: answer }] }),
