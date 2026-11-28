@@ -1186,7 +1186,7 @@ function chat() {
         button(artifact,'Open generated page',()=>{const index=p.pages.findIndex(v=>v.id===m.artifactId);if(index<0)throw Error('This page has been deleted.');p.pageIndex=index;save();show('Artifacts');});
       }
     } else {
-      note(a, m.content);
+      note(a, normalizeChatInput(m.content));
       if(m.fileEvidence?.length){const files=el(a,'details');el(files,'summary','Attached documents · '+m.fileEvidence.length);for(const item of m.fileEvidence){el(files,'strong',item.name);el(files,'small',item.coverage+' · '+item.location);note(files,item.quote);}}
       if (m.excerpt || m.memoryHits?.length) {
         const context = el(a, 'details');
@@ -1408,7 +1408,7 @@ function chat() {
         role: m.role,
         content:
           m.role === 'user'
-            ? [m.content,m.excerpt&&'Attached source text:\n'+m.excerpt,...(m.fileEvidence||[]).map(h=>'Prior file excerpt ('+h.name+' · '+h.location+'):\n'+h.quote)].filter(Boolean).join('\n')
+            ? [normalizeChatInput(m.content),m.excerpt&&'Attached source text:\n'+m.excerpt,...(m.fileEvidence||[]).map(h=>'Prior file excerpt ('+h.name+' · '+h.location+'):\n'+h.quote)].filter(Boolean).join('\n')
             : m.content || blockText(m.blocks),
       }));
       messages.push({
