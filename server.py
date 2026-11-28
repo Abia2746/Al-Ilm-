@@ -235,7 +235,8 @@ class Handler(BaseHTTPRequestHandler):
                     11_000_000
                     if self.path == "/api/vision"
                     else 8_000_000
-                    if self.path in ("/api/pdf", "/api/ocr", "/api/dictate")
+                    if self.path
+                    in ("/api/pdf", "/api/ocr", "/api/dictate", "/api/office/read")
                     else 200_000
                 )
             ):
@@ -249,7 +250,13 @@ class Handler(BaseHTTPRequestHandler):
                 binary = export_file(kind, request["title"], request["body"])
                 self.send_data(200, binary, MIMES[kind])
                 return
-            if self.path == "/api/pdf":
+            if self.path == "/api/office/read":
+                from office import extract_file
+
+                result = {
+                    "text": extract_file(self.headers.get("X-Office-Format"), data)
+                }
+            elif self.path == "/api/pdf":
                 from documents import extract_pdf
 
                 result = extract_pdf(

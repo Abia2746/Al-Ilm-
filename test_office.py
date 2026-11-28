@@ -1,6 +1,6 @@
 import io
 import unittest
-from office import export_file
+from office import export_file, extract_file
 from docx import Document
 from openpyxl import load_workbook
 from pptx import Presentation
@@ -46,3 +46,16 @@ class OfficeFiles(unittest.TestCase):
         self.assertEqual(sheet["C2"].data_type, "s")
         with self.assertRaises(ValueError):
             export_file("xlsx", "Invalid", "x,y\nz")
+
+    def test_import_export_roundtrip(self):
+        for kind, body, expected in [
+            ("docx", "# Heading\nParagraph.", "Heading\nParagraph."),
+            ("pptx", "# Heading\nSlide text", "Slide 1\nHeading\nSlide text"),
+            ("xlsx", "ID,Score\n001,3", "Sheet: Data\nID\tScore\n001\t3"),
+        ]:
+            with self.subTest(kind=kind):
+                self.assertIn(
+                    expected, extract_file(kind, export_file(kind, "Study", body))
+                )
+        with self.assertRaises(ValueError):
+            extract_file("docx", b"unreadable")

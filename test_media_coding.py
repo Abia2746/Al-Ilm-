@@ -84,6 +84,34 @@ class MediaCoding(unittest.TestCase):
             with self.assertRaises(ValueError):
                 propose(d, "README.md", "update")
 
+    def test_invalid_python_repaired_then_checked(self):
+        with tempfile.TemporaryDirectory() as root:
+            git(root, "init", "-q")
+            git(
+                root,
+                "remote",
+                "add",
+                "origin",
+                "https://github.com/Abia2746/Al-Ilm-.git",
+            )
+            (Path(root) / "lesson.py").write_text("value=1\n")
+            git(root, "add", "lesson.py")
+            responses = [
+                {},
+                {"message": {"content": json.dumps({"replacement": "value=) "})}},
+                {"message": {"content": json.dumps({"replacement": "value=2"})}},
+            ]
+            with (
+                patch("coding.models", return_value=[(1, "local")]),
+                patch("coding.ollama", side_effect=responses) as adapter,
+            ):
+                patch_text = propose(root, "lesson.py", "Set value to two")
+            self.assertIn("+value=2", patch_text)
+            self.assertIn(
+                "Diagnostic:", adapter.call_args.args[1]["messages"][-1]["content"]
+            )
+            self.assertEqual((Path(root) / "lesson.py").read_text(), "value=1\n")
+
 
 class PublishPatch(unittest.TestCase):
     def test_draft_pr_workflow(self):

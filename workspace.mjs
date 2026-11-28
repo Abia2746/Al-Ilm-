@@ -549,8 +549,8 @@ function importer(parent, target, solution = false) {
   ]);
   const first = input(settings, 'First PDF page', 'number', '1');
   first.min = '1';
-  const f = input(parent, 'Import TXT or PDF', 'file');
-  f.accept = '.txt,.pdf';
+  const f = input(parent, 'Import TXT, PDF or Office file', 'file');
+  f.accept = '.txt,.pdf,.docx,.pptx,.xlsx';
   f.onchange = async () => {
     try {
       const file = f.files[0];
@@ -573,6 +573,15 @@ function importer(parent, target, solution = false) {
           ' of ' +
           out.pages +
           (out.ocr ? ' with OCR. Check recognised text before indexing.' : '.');
+      } else if (/\.(docx|pptx|xlsx)$/i.test(file.name)) {
+        const kind = file.name.split('.').pop().toLowerCase();
+        const result = await api('office/read', file, 'application/octet-stream', {
+          'X-Office-Format': kind,
+        });
+        target.value = result.text;
+        choices = null;
+        delete target.dataset.firstPage;
+        status.textContent = 'Office text imported. Review the excerpt before using it.';
       } else {
         target.value = await file.text();
         choices = null;

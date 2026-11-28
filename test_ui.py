@@ -376,6 +376,7 @@ class WorkspaceBrowser(unittest.TestCase):
     def test_chat_document_pages_branch_and_project_recall(self):
         import json
         from docx import Document
+        from office import MIMES, export_file
 
         requests = []
 
@@ -402,13 +403,14 @@ class WorkspaceBrowser(unittest.TestCase):
 
         self.page.route("**/api/chat", respond)
         self.page.get_by_text("Attach a document", exact=True).click()
-        self.page.get_by_label("Import TXT or PDF").set_input_files(
+        self.page.get_by_label("Import TXT, PDF or Office file").set_input_files(
             {
-                "name": "note.txt",
-                "mimeType": "text/plain",
-                "buffer": b"Retrieval from memory.",
+                "name": "note.docx",
+                "mimeType": MIMES["docx"],
+                "buffer": export_file("docx", "Notes", "Retrieval from memory."),
             }
         )
+        self.page.get_by_text("Office text imported.", exact=False).wait_for()
         self.fill("Message", "Explain retrieval")
         self.click("Send to local model")
         self.click("Save as editable page")
@@ -520,6 +522,10 @@ class WorkspaceBrowser(unittest.TestCase):
         self.click("Chat")
         self.page.get_by_text("Review again tomorrow.").wait_for()
 
+    @unittest.skipIf(
+        os.getenv("ALILM_BROWSER") == "webkit",
+        "Headless WebKit canvas video fixture delivers no preview frames",
+    )
     def test_camera_frame_is_stopped_and_used_for_vision(self):
         import json
 
@@ -528,9 +534,7 @@ class WorkspaceBrowser(unittest.TestCase):
           canvas.getContext('2d').fillRect(0,0,64,64);
           const stream=canvas.captureStream(5);window.cameraTestTrack=stream.getVideoTracks()[0];
           Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>{setTimeout(()=>canvas.getContext('2d').fillRect(0,0,64,64),80);return stream;}});
-        }""") if os.getenv("ALILM_BROWSER") != "webkit" else self.skipTest(
-            "Chromium canvas-stream fixture"
-        )
+        }""")
         self.click("Images")
         self.click("Open camera")
         self.page.wait_for_function("document.querySelector('video').videoWidth>0")
@@ -553,3 +557,55 @@ class WorkspaceBrowser(unittest.TestCase):
         self.click("Ask local vision model")
         self.page.get_by_text("Captured frame.").wait_for()
         self.assertTrue(seen[0].startswith("/9j/"))
+
+    def test_research_brief_download_and_page(self):
+        import json
+
+        self.click("Source research")
+        self.page.get_by_text("Research brief", exact=True).click()
+        self.page.route("https://en.wikipedia.org/**", lambda route: route.abort())
+        self.page.route(
+            "https://api.crossref.org/works?*",
+            lambda route: route.fulfill(
+                content_type="application/json",
+                headers={"Access-Control-Allow-Origin": "*"},
+                body=json.dumps(
+                    {
+                        "message": {
+                            "items": [
+                                {
+                                    "DOI": "10.1234/example",
+                                    "title": ["Retrieval study"],
+                                    "abstract": "Recall practice helps retrieval.",
+                                }
+                            ]
+                        }
+                    }
+                ),
+            ),
+        )
+        self.fill("Public research question", "What is retrieval?")
+        self.click("Run source research")
+        self.page.get_by_text("Unavailable providers: Wikipedia").wait_for()
+        with self.page.expect_download() as event:
+            self.click("Download research brief")
+        report = event.value.path().read_text()
+        for value in (
+            "Recall practice helps retrieval.",
+            "https://doi.org/10.1234/example",
+            "Unavailable providers: Wikipedia",
+        ):
+            self.assertIn(value, report)
+        self.click("Edit brief as project page")
+        self.assertEqual(self.page.get_by_label("Document text").input_value(), report)
+
+    def test_camera_permission_denial_preserves_image_upload(self):
+        self.click("Images")
+        self.page.evaluate(
+            """() => Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>{throw new DOMException('Camera permission denied','NotAllowedError')}})"""
+        )
+        self.click("Open camera")
+        self.page.get_by_role("status").get_by_text(
+            "Camera permission denied"
+        ).wait_for()
+        self.assertTrue(self.page.get_by_label("Image on this device").is_enabled())

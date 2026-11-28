@@ -6,7 +6,13 @@ for await (const chunk of process.stdin) input += chunk;
 const { messages, mode, modelPath, schema, stream } = JSON.parse(input);
 const llama = await getLlama({ gpu: false, build: 'never' });
 const model = await llama.loadModel({ modelPath });
-const context = await model.createContext({ contextSize: 2048, threads: 4 });
+const requestedContext = Number(process.env.ALILM_CONTEXT_TOKENS || 2048);
+if (!Number.isInteger(requestedContext) || requestedContext < 1024 || requestedContext > 32768)
+  throw Error('ALILM_CONTEXT_TOKENS must be between 1024 and 32768.');
+const context = await model.createContext({
+  contextSize: Math.min(requestedContext, model.trainContextSize || requestedContext),
+  threads: 4,
+});
 try {
   const session = new LlamaChatSession({
     contextSequence: context.getSequence(),
@@ -23,7 +29,15 @@ try {
         : { type: 'model', response: [m.content] },
     );
   if (prior.length) session.setChatHistory([...session.getChatHistory(), ...prior]);
-  const answer = await session.prompt(messages.at(-1).content, {
+  const review = mode === 'Extra High' && !schema;
+  let question = messages.at(-1).content;
+  if (review) {
+    const draft = await session.prompt(question, { temperature: 0, seed: 7, maxTokens: 384 });
+    if (!draft.trim()) throw Error('Empty first response.');
+    question =
+      'Review your preceding answer against the original request. Check factual and numerical claims, preserve the requested format and correct any errors. Return only your final answer.';
+  }
+  const answer = await session.prompt(question, {
     onTextChunk: stream
       ? (text) => process.stdout.write(JSON.stringify({ delta: text }) + '\n')
       : undefined,
@@ -34,7 +48,7 @@ try {
   });
   if (!answer.trim()) throw Error('Empty local response.');
   const result = {
-    model: path.basename(modelPath),
+    model: path.basename(modelPath) + (review ? ' · two-pass review' : ''),
     response: schema ? answer : JSON.stringify({ blocks: [{ type: 'paragraph', text: answer }] }),
   };
   process.stdout.write(JSON.stringify(stream ? { final: result } : result) + (stream ? '\n' : ''));
