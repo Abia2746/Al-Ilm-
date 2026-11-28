@@ -58,7 +58,7 @@ def connection_action(session, payload, call=github_request, now=time.time):
         state={}
     action=payload.get("action")
     if action=="status":
-        return {"configured":configured,"connected":bool(state.get("token")),"login":state.get("login",""),"repo":state.get("repo","")}
+        return {"configured":configured,"connected":bool(state.get("token")),"login":state.get("login",""),"repo":state.get("repo",""),"pending":bool(state.get("device") or state.get("web_state"))}
     if action=="disconnect":
         if state.get("web_state"):
             with _LOCK:
@@ -221,7 +221,12 @@ def repository_choices(token,call=github_request):
     """Only list repos actually granted to this GitHub App user, never public search results."""
     choices={}
     limited=False
+    remaining_requests=6
     for page in range(1,3):
+        if remaining_requests<=0:
+            limited=True
+            break
+        remaining_requests-=1
         out=call("/user/installations?per_page=100&page="+str(page),token=token)
         installs=out.get("installations",[])
         if not isinstance(installs,list):
@@ -232,6 +237,10 @@ def repository_choices(token,call=github_request):
             if type(iid) is not int or iid<1 or installation.get("suspended_at") or permissions.get("contents")!="write" or permissions.get("pull_requests")!="write":
                 continue
             for rp in range(1,4):
+                if remaining_requests<=0:
+                    limited=True
+                    break
+                remaining_requests-=1
                 data=call("/user/installations/"+str(iid)+"/repositories?per_page=100&page="+str(rp),token=token)
                 repos=data.get("repositories",[])
                 if not isinstance(repos,list):
