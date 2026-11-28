@@ -15,6 +15,24 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
+# The authorization tab has a separate Streamlit session. Hand off the
+# one-time code to the initiating session; never expose an access token.
+if "state" in st.query_params and ("code" in st.query_params or "error" in st.query_params):
+    from github_connection import accept_web_callback
+    accepted = accept_web_callback(
+        st.query_params.get("state"),
+        st.query_params.get("code"),
+        denied="error" in st.query_params,
+    )
+    denied = "error" in st.query_params
+    st.query_params.clear()
+    if accepted and not denied:
+        st.success("GitHub approval received. Return to the original Al-Ilm tab to complete your connection.")
+    elif accepted:
+        st.info("GitHub approval cancelled. Return to the original Al-Ilm tab.")
+    else:
+        st.error("This authorization request is invalid or expired. Restart from the original Al-Ilm tab.")
+    st.stop()
 
 st.html(
     '<style>[data-testid="stMainBlockContainer"]{max-width:100%;padding:3.5rem 0 0} iframe[title*="al_ilm_workspace"]{display:block;width:100%}</style>'
