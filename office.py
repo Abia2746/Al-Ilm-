@@ -151,7 +151,7 @@ def export_file(kind, title, body):
     return stream.getvalue()
 
 
-def extract_file(kind, data):
+def extract_file(kind, data, structured=False):
     """Extract editable text and cells locally. Bound both archive and output size."""
     from zipfile import ZipFile, BadZipFile
     from lxml.etree import XMLSyntaxError
@@ -180,6 +180,7 @@ def extract_file(kind, data):
                 raise ValueError("Use an unencrypted Office file under 32 MB expanded.")
         source.seek(0)
         lines = []
+        tables = []
         chars = 0
 
         def add(value):
@@ -231,18 +232,32 @@ def extract_file(kind, data):
                         raise ValueError(
                             "Choose a worksheet up to 100 columns and 10,000 rows with a declared range."
                         )
-                    for row in sheet.iter_rows(values_only=True):
-                        add(
-                            "\t".join(
-                                str(cell) if cell is not None else "" for cell in row
-                            )
-                        )
+                    sheet_rows = []
+                    formulas = 0
+                    for row in sheet.iter_rows():
+                        values = []
+                        for cell in row:
+                            value = cell.value
+                            if cell.data_type == "f":
+                                formulas += 1
+                                values.append(None)
+                            elif value is None:
+                                values.append(None)
+                            elif isinstance(value, (int, float)) and not isinstance(value, bool):
+                                values.append(value)
+                            else:
+                                values.append(str(value))
+                        add("\t".join(str(cell.value) if cell.value is not None else "" for cell in row))
+                        if structured:
+                            sheet_rows.append(values)
+                    if structured:
+                        tables.append({"name": sheet.title, "rows": sheet_rows, "formulas": formulas})
             finally:
                 book.close()
         text = "\n".join(lines).strip()
         if not text:
             raise ValueError("No extractable text in the Office file.")
-        return text
+        return {"text": text, "tables": tables} if structured and kind == "xlsx" else text
     except ImportError as exc:
         raise ValueError(
             "Install the optional Office packages on the personal host."
