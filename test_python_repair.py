@@ -33,5 +33,24 @@ class PythonRepairTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             repair_step({**BASE,"source":SOURCE.replace("def multiply","@decorator\ndef multiply"),"action":"inspect"})
 
+    def test_unique_operator_repair(self):
+        result = repair_step({**BASE, "action": "search"})
+        self.assertTrue(result["eligible"])
+        self.assertEqual(result["method"], "Bounded single-operator search")
+        self.assertEqual(result["candidate_tests"]["passed"], 4)
+        self.assertEqual(result["revised"], SOURCE.replace("a + b", "a * b"))
+
+    def test_comparison_repair_is_general(self):
+        source = "def eligible(age):\n    return age > 18\n"
+        cases = [{"args":[17],"expected":False},{"args":[18],"expected":True},{"args":[19],"expected":True}]
+        result = repair_step({"path":"other.py","source":source,"function":"eligible","cases":cases,"action":"search"})
+        self.assertTrue(result["eligible"])
+        self.assertEqual(result["revised"], "def eligible(age):\n    return age >= 18\n")
+
+    def test_ambiguous_search_does_not_prepare_patch(self):
+        result = repair_step({**BASE, "cases":[{"args":[1,1],"expected":1}], "action":"search"})
+        self.assertFalse(result["eligible"])
+        self.assertNotIn("revised", result)
+
 if __name__=="__main__":
     unittest.main()
