@@ -215,3 +215,23 @@ export async function chatSearch(query, providers, rank) {
   // Never fabricate passages; preserve title, text and provenance from the returned index.
   return brief;
 }
+
+export function websiteURLs(prompt) {
+  return [...new Set((String(prompt).match(/https:\/\/[^\s<>"']+/gi)||[]).map(s=>s.replace(/[),.;!?]+$/,'')))].filter(s=>validSearchLink(s)).slice(0,3);
+}
+export function aqaPaperPairs(links) {
+  const groups=new Map();
+  for(const link of links||[]){
+    if(!validSearchLink(link.url))continue;
+    const u=new URL(link.url);
+    if(!['www.aqa.org.uk','aqa.org.uk','filestore.aqa.org.uk'].includes(u.hostname))continue;
+    const match=decodeURIComponent(u.pathname).match(/AQA-(7182[123]|7192[123]|7162[123])-(QP|MS)-([A-Z]{3}\d{2})(?:\.|_)PDF$/i);
+    if(!match)continue;
+    const [,code,kind,session]=match.map(v=>v.toUpperCase());
+    const key=code+'-'+session;
+    const entry=groups.get(key)||{key,code,session,year:'20'+session.slice(-2),subject:({'7182':'Psychology','7192':'Sociology','7162':'Law'})[code.slice(0,4)]};
+    entry[kind==='QP'?'paper':'scheme']=link.url;
+    groups.set(key,entry);
+  }
+  return [...groups.values()].filter(x=>x.paper&&x.scheme).sort((a,b)=>b.year.localeCompare(a.year)||a.code.localeCompare(b.code));
+}
