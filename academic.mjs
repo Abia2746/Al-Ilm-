@@ -14,15 +14,18 @@ export function sections(text) {
       /^([ \t]*(?:Q(?:uestion)?[ \t]+)?(?:0\d|\d{1,2}\s*\.\s*\d{1,2}))[ \t]*\n(?=[A-Za-z])/gim,
       '$1 ',
     );
+  const numberedWithStops =
+    new Set([...normalized.matchAll(/^\s*(\d{1,3})[.)]\s+[A-Za-z]/gm)].map((m) => m[1])).size >= 2;
   for (const line of normalized.split('\n')) {
     if (line === '\f') {
       page++;
       continue;
     }
+    if (/^\s*\d+\.\d+\s+(?:exam|midterm|final)\b/i.test(line) || /^\s*\d+\s*$/.test(line)) continue;
     const match = line.match(
       /^\s*(?:Question\s+|Q\s*)?(\d{1,2}(?:\s*\.\s*\d{1,2}|\s*\([a-z]\))?)(?:[.)](?=\s)|\s*[:–-])?\s+(.+?)\s*$/i,
     );
-    if (match && !/^marks?\b/i.test(match[2])) {
+    if (match && !(numberedWithStops && /^\s*\d+\s+/.test(line)) && !/^marks?\b/i.test(match[2])) {
       current = { page, id: match[1].replace(/\s/g, ''), text: match[2] };
       entries.push(current);
     } else if (current && line.trim()) {
@@ -47,7 +50,7 @@ export function classify(text, taxonomy) {
     : 'Review topic';
 }
 
-export function indexPaper(paper, scheme, taxonomy = topics) {
+export function indexPaper(paper, scheme, taxonomy = topics, blueChoices = null) {
   const questions = sections(paper);
   const criteria = sections(scheme);
   if (!questions.length) throw Error('No numbered questions found. Check the extracted text.');
@@ -61,18 +64,62 @@ export function indexPaper(paper, scheme, taxonomy = topics) {
     }
     return groups;
   };
+  const stem = (row) =>
+    row.text
+      .split(/\n|\s+[A-E]\)/)[0]
+      .normalize('NFKC')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]/gu, '');
   const answers = group(criteria),
     counts = group(questions);
   return questions.map((q) => {
     const k = key(q.id),
       hits = answers.get(k) || [];
+    const unique = counts.get(k).length === 1 && hits.length === 1;
+    let candidate = unique ? hits[0] : null;
+    if (
+      !unique &&
+      stem(q).length >= 16 &&
+      counts.get(k).filter((r) => stem(r) === stem(q)).length === 1
+    ) {
+      const exact = hits.filter((r) => stem(r) === stem(q));
+      if (exact.length === 1) candidate = exact[0];
+    }
+    let answer = candidate?.text || null;
+    if (blueChoices !== null) {
+      const selected = blueChoices.filter(
+        (c) => candidate && c.page === candidate.page && key(c.id) === k,
+      );
+      answer = null;
+      if (
+        selected.length === 1 &&
+        stem(q) === stem(candidate) &&
+        /^[A-E]$/.test(selected[0].option)
+      ) {
+        const letter = selected[0].option;
+        if (
+          q.text
+            .split('\n')
+            .some((line) => line.startsWith(letter + ')') || line.startsWith(letter + '.'))
+        )
+          answer = 'Correct option: ' + letter;
+      }
+    } else if (
+      candidate &&
+      /^[A-E][.)]\s/m.test(q.text) &&
+      stem(q) === stem(candidate) &&
+      /^[A-E][.)]\s/m.test(candidate.text) &&
+      !/^(?:correct answer|answer key|correct option)\s*:/im.test(candidate.text)
+    ) {
+      answer = null;
+    }
     const mark = q.text.match(/[[(]\s*(\d{1,2})\s*marks?\s*[\])]/i);
     return {
       ...q,
       topic: classify(q.text, taxonomy),
       marks: mark ? Number(mark[1]) : null,
-      schemePage: counts.get(k).length === 1 && hits.length === 1 ? hits[0].page : null,
-      scheme: counts.get(k).length === 1 && hits.length === 1 ? hits[0].text : null,
+      schemePage: answer ? candidate.page : null,
+      scheme: answer,
     };
   });
 }

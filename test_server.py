@@ -170,3 +170,24 @@ class ScanImport(unittest.TestCase):
         out = extract_pdf(stream.getvalue(), 2, scan=True)
         self.assertEqual((out["first"], out["last"], out["pages"]), (2, 2, 2))
         self.assertIn("Memory and recall", out["text"])
+
+
+class MarkedOptionPDF(unittest.TestCase):
+    def test_explicit_blue_labels(self):
+        from documents import extract_pdf
+
+        stream = BytesIO()
+        c = Canvas(stream)
+        for line, color, y in [
+            ("1. Which one?", False, 700),
+            ("A) One", False, 680),
+            ("B) Two", True, 660),
+            ("C) Three", False, 640),
+        ]:
+            c.setFillColorRGB(0, 0, int(color))
+            c.drawString(50, y, line)
+        c.save()
+        self.assertEqual(
+            extract_pdf(stream.getvalue(), blue_key=True)["blueChoices"],
+            [{"page": 1, "id": "1", "option": "B"}],
+        )

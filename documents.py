@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 
-def extract_pdf(data, start=1, scan=False):
+def extract_pdf(data, start=1, scan=False, blue_key=False):
     if not data.startswith(b"%PDF-"):
         raise ValueError("Select a PDF file.")
     if not isinstance(start, int) or start < 1:
@@ -83,4 +83,74 @@ def extract_pdf(data, start=1, scan=False):
             raise ValueError(
                 "No text found. Select OCR or paste an authorised transcript."
             )
-        return {"text": text, "first": start, "last": end, "pages": pages, "ocr": scan}
+        selected = (
+            {"blueChoices": blue_choices(pdf, start, end, tmp)}
+            if blue_key and not scan
+            else {}
+        )
+        return {
+            **selected,
+            "text": text,
+            "first": start,
+            "last": end,
+            "pages": pages,
+            "ocr": scan,
+        }
+
+
+def blue_choices(pdf, first, last, directory):
+    """Read explicitly blue option labels in a single-column solution PDF."""
+    from xml.etree import ElementTree
+
+    xml = Path(directory) / "options.xml"
+    subprocess.run(
+        [
+            "pdftohtml",
+            "-xml",
+            "-i",
+            "-q",
+            "-f",
+            str(first),
+            "-l",
+            str(last),
+            str(pdf),
+            str(xml),
+        ],
+        check=True,
+        timeout=25,
+        capture_output=True,
+    )
+    if xml.stat().st_size > 12_000_000:
+        raise ValueError("Split the solution PDF into shorter sections.")
+    fonts, choices = {}, []
+    current = None
+    for page in ElementTree.parse(xml).getroot().findall("page"):
+        for font in page.findall("fontspec"):
+            fonts[font.get("id")] = font.get("color", "").lower()
+        for item in sorted(
+            page.findall("text"), key=lambda t: (int(t.get("top")), int(t.get("left")))
+        ):
+            label = "".join(item.itertext()).strip()
+            num = re.match(r"^(\d{1,3})\.(?:\s|$)", label)
+            if num:
+                current = {
+                    "id": num[1],
+                    "page": int(page.get("number")) - first + 1,
+                    "labels": [],
+                }
+                choices.append(current)
+            option = re.match(r"^([A-E])[.)](?:\s|$)", label)
+            if current is not None and option:
+                current["labels"].append(
+                    (option[1], fonts.get(item.get("font")) == "#0000ff")
+                )
+    results = []
+    for entry in choices:
+        labels = entry["labels"]
+        letters = [letter for letter, _ in labels]
+        marked = [letter for letter, blue in labels if blue]
+        if len(letters) >= 3 and len(set(letters)) == len(letters) and len(marked) == 1:
+            results.append(
+                {"id": entry["id"], "page": entry["page"], "option": marked[0]}
+            )
+    return results

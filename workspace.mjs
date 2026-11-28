@@ -427,12 +427,18 @@ function study() {
     });
   }
 }
-function importer(parent, target) {
+function importer(parent, target, solution = false) {
+  let choices = null;
+  target.addEventListener('input', () => {
+    choices = null;
+    delete target.dataset.firstPage;
+  });
   const settings = el(parent, 'details');
   el(settings, 'summary', 'PDF options');
   const method = choice(settings, 'PDF extraction method', [
     'Text layer',
     'English OCR (up to 5 pages)',
+    ...(solution ? ['Blue multiple-choice answer labels'] : []),
   ]);
   const first = input(settings, 'First PDF page', 'number', '1');
   first.min = '1';
@@ -446,8 +452,10 @@ function importer(parent, target) {
       if (/\.pdf$/i.test(file.name)) {
         const out = await api('pdf', file, 'application/pdf', {
           'X-First-Page': first.value,
-          'X-Read-Scan': method.selectedIndex ? 'yes' : 'no',
+          'X-Read-Scan': method.selectedIndex === 1 ? 'yes' : 'no',
+          'X-Blue-Key': method.selectedIndex === 2 ? 'yes' : 'no',
         });
+        choices = out.blueChoices ?? null;
         target.value = out.text;
         target.dataset.firstPage = String(out.first);
         status.textContent =
@@ -460,12 +468,14 @@ function importer(parent, target) {
           (out.ocr ? ' with OCR. Check recognised text before indexing.' : '.');
       } else {
         target.value = await file.text();
+        choices = null;
         delete target.dataset.firstPage;
       }
     } catch (err) {
       status.textContent = err.message;
     }
   };
+  return () => choices;
 }
 async function citedAnalysis(kind, request, hits, target) {
   const out = await api(
@@ -499,7 +509,7 @@ function papers() {
     q = input(panel, 'Question paper text');
   importer(panel, q);
   const s = input(panel, 'Corresponding mark scheme text');
-  importer(panel, s);
+  const keyChoices = importer(panel, s, true);
   button(
     panel,
     'Index paper',
@@ -507,7 +517,7 @@ function papers() {
       const name = needed(title),
         y = needed(year);
       if (!/^\d{4}$/.test(y)) throw Error('Enter a four-digit year.');
-      const rows = indexPaper(needed(q), s.value, subjects[subject.value] || topics);
+      const rows = indexPaper(needed(q), s.value, subjects[subject.value] || topics, keyChoices());
       for (const row of rows) {
         row.page = q.dataset.firstPage ? row.page + Number(q.dataset.firstPage) - 1 : null;
         row.schemePage =

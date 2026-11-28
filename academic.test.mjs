@@ -227,3 +227,21 @@ test('DOI verification checks the registered identifier and compares the supplie
   assert.equal((await verifyDOI('10.1234/example', 'Other title', get)).match, false);
   await assert.rejects(() => verifyDOI('10.1234/wrong', '', get));
 });
+test('separates numbered questions from headers and number-led continuation text', () => {
+  const p =
+    '9.00 Exam 1\n  1. First question?\n     50 states are mentioned.\f9.00 Exam 1\n  2. Second question?';
+  const rows = indexPaper(p, '');
+  assert.deepEqual(
+    rows.map((r) => r.id),
+    ['1', '2'],
+  );
+  assert.match(rows[0].text, /50 states/);
+});
+test('uses extracted colour only for the matching question stem and option', () => {
+  const q = '1. Which colour is darkest?\nA) White\nB) Black\nC) Pink';
+  assert.equal(indexPaper(q, q)[0].scheme, null);
+  const keys = [{ page: 1, id: '1', option: 'B' }];
+  assert.equal(indexPaper(q, q, {}, keys)[0].scheme, 'Correct option: B');
+  assert.equal(indexPaper(q, q.replace('darkest', 'lightest'), {}, keys)[0].scheme, null);
+  assert.equal(indexPaper(q, q, {}, [...keys, ...keys])[0].scheme, null);
+});

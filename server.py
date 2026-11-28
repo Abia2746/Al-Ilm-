@@ -248,6 +248,7 @@ class Handler(BaseHTTPRequestHandler):
                     data,
                     int(self.headers.get("X-First-Page", "1")),
                     self.headers.get("X-Read-Scan") == "yes",
+                    self.headers.get("X-Blue-Key") == "yes",
                 )
             elif self.path == "/api/dictate":
                 from media import transcribe
