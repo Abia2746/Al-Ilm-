@@ -343,21 +343,25 @@ export function githubTarget(text){
 export function repositoryIntent(text){return /\b(?:repo(?:sitory|sitories)?|github|codebase|respitorstory|respository|respit(?:o|a)ry|respitory)\b/i.test(String(text));}
 export function chooseRepositoryFiles(files,question,limit=5){
  const text=String(question).toLowerCase().replace(/https?:\/\/\S+/g,'');
- const words=[...new Set(text.match(/[a-z][a-z0-9_-]{2,}/g)||[])].filter(w=>!['the','and','can','you','this','that','inspect','analyse','analyze','review','audit','repository','github','website','codebase','please','fix','what','with','from','check','source','files','repo','ilm'].includes(w));
+ const words=[...new Set(text.match(/[a-z][a-z0-9_-]{2,}/g)||[])].filter(w=>!['the','and','can','you','this','that','inspect','analyse','analyze','review','audit','repository','github','website','codebase','please','fix','what','with','from','check','source','files','repo','ilm','my','your','its','actual','identify','problems','using','evidence','propose','improvements','investigation','architecture','architectural','weaknesses','capabilities','quality','investigate','code','coding','response','responses'].includes(w));
+ const specificTests=/\b(?:tests?|regression|coverage|pytest|unittest)\b/i.test(text);
  const categories=[
+ ['test',/(?:^|\/)(?:test[_-]|tests\/)|\.test\.[a-z]+$/i,-15],
  ['entry',/(?:^|\/)(?:streamlit_app\.py|app\.py|main\.py|index\.html|index\.[jt]sx?|app\.[jt]sx?|main\.[jt]sx?)$/i,13],
  ['ui',/(?:^|\/)(?:workspace|frontend|client|chat|ui|components?|pages?|views?)[./_-]/i,12],
  ['backend',/(?:^|\/)(?:server|backend|api|routes?|cloud_workspace|cloud-bridge)[./_-]/i,11],
  ['model',/(?:^|\/)(?:device|model|local_model|inference|agent|research|engine)[./_-]/i,10],
  ['style',/(?:^|\/)(?:style|styles)[./_-]/i,8],
  ['config',/(?:^|\/)(?:requirements\.txt|package\.json|pyproject\.toml|README\.md)$/i,7],
- ['test',/(?:^|\/)(?:test[_-]|tests\/)|\.test\.[a-z]+$/i,6]];
+ ['other',/$^/,3]];
  const ranked=files.filter(f=>f&&typeof f.path==='string'&&f.path.length<=300&&Number.isFinite(f.size)&&f.size>0&&f.size<=250000&&/\.(?:py|mjs|cjs|js|jsx|ts|tsx|html|css|json|toml|md|yaml|yml|txt|go|rs|java|kt|swift|rb|php|vue|svelte)$/i.test(f.path)&&!/(?:^|\/)(?:node_modules|dist|build|vendor|generated|fixtures?|assets)(?:\/|$)|(?:lock\.json|\.min\.js|\.map)$/i.test(f.path)).map(f=>{
  const p=f.path.toLowerCase(),c=categories.find(c=>c[1].test(p)),exact=words.filter(w=>p.includes(w)).length;
- return {...f,category:c?.[0]||'source',score:(c?.[2]||3)+exact*15+(text.includes(p)&&p.includes('.')?100:0)-Math.min(3,p.split('/').length-1)};
- }).sort((a,b)=>b.score-a.score||a.path.localeCompare(b.path));
+ const named=text.split(/\s+/).some(w=>w.replace(/^[`'"]|[`'",;:?!]$/g,'')===p);
+ const core=['streamlit_app.py','workspace.mjs','cloud_workspace.py','device.mjs','style.css'].includes(p)?5:0;
+ return {...f,category:c?.[0]||'source',named,score:(c?.[2]||3)+core+exact*15+(named?200:0)+(specificTests&&c?.[0]==='test'?30:0)-Math.min(3,p.split('/').length-1)};
+ }).filter(f=>f.category!=='test'||specificTests||f.named).sort((a,b)=>b.score-a.score||a.path.localeCompare(b.path));
  const selected=[],used=new Set();
- for(const f of ranked.filter(f=>f.score>=25).slice(0,Math.max(1,limit-2))){selected.push(f);used.add(f.category);}
+ for(const f of ranked.filter(f=>f.named||f.score>=40).slice(0,Math.max(1,limit-2))){selected.push(f);used.add(f.category);}
  for(const f of ranked){if(selected.length>=limit)break;if(!selected.includes(f)&&!used.has(f.category)){selected.push(f);used.add(f.category);}}
  for(const f of ranked){if(selected.length>=limit)break;if(!selected.includes(f))selected.push(f);}
  return selected;
