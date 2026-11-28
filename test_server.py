@@ -65,3 +65,16 @@ class PrivateHTTPS(unittest.TestCase):
                 h={'Authorization':'Basic '+base64.b64encode(('alilm:'+pw).encode()).decode()}
                 with urlopen(Request(url,headers=h),context=ctx) as response:self.assertEqual(response.status,200)
             finally:server.shutdown();server.server_close()
+
+class ScanImport(unittest.TestCase):
+    def test_scanned_pdf_range(self):
+        from reportlab.lib.utils import ImageReader
+        from test_media_coding import sample
+        from documents import extract_pdf
+        stream=BytesIO();c=Canvas(stream)
+        c.drawString(60,700,'Front page');c.showPage()
+        c.drawImage(ImageReader(BytesIO(sample())),50,650,width=490,height=85);c.save()
+        with self.assertRaises(ValueError):extract_pdf(stream.getvalue(),2)
+        out=extract_pdf(stream.getvalue(),2,scan=True)
+        self.assertEqual((out['first'],out['last'],out['pages']),(2,2,2))
+        self.assertIn('Memory and recall',out['text'])

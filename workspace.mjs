@@ -26,10 +26,29 @@ function needed(n){const value=n.value.trim();if(!value){n.focus();throw Error('
 function box(parent=panel){return el(parent,'article')}
 function note(parent,text){const n=el(parent,'p',text);n.className='verbatim';return n}
 function download(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),3000)}
-async function api(path,body,type){
-  let res;try{res=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':type,'X-Al-Ilm':'workspace'},body})}catch{throw Error('Local host unavailable. Start the personal server for this feature.')}
+async function api(path,body,type,extra={}){
+  let res;try{res=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':type,'X-Al-Ilm':'workspace',...extra},body})}catch{throw Error('Local host unavailable. Start the personal server for this feature.')}
   if(!res.headers.get('content-type')?.includes('application/json'))throw Error('This feature needs the personal Python server.');
   const out=await res.json();if(!res.ok)throw Error(out.error||'Local request failed');return out;
+}
+async function chatResponse(args,signal,onDelta){
+  const res=await fetch('/api/chat',{method:'POST',signal,headers:{'Content-Type':'application/json','X-Al-Ilm':'workspace','Accept':'application/x-ndjson'},
+    body:JSON.stringify({mode:args.mode,messages:args.messages})});
+  if(!res.headers.get('Content-Type')?.includes('application/x-ndjson')){
+    if(!res.headers.get('Content-Type')?.includes('application/json'))throw Error('Start the personal server to use chat.');
+    const out=await res.json();if(!res.ok)throw Error(out.error||'Local model unavailable');return out;
+  }
+  const reader=res.body.getReader(),decoder=new TextDecoder();let buffer='',final;
+  try{
+    while(true){
+      const {value,done}=await reader.read();buffer+=decoder.decode(value,{stream:!done});
+      const lines=buffer.split('\n');buffer=lines.pop();
+      for(const line of lines){if(!line.trim())continue;const e=JSON.parse(line);if(e.error)throw Error(e.error);
+        if(typeof e.delta==='string')onDelta(e.delta);if(e.final)final=e.final}
+      if(done)break;
+    }
+    if(!final)throw Error('The response was interrupted. Your message is still in the composer.');return final;
+  }finally{reader.releaseLock()}
 }
 function readAloud(text){
   const synth=window.speechSynthesis,voice=synth?.getVoices().find(v=>v.localService && /^en/i.test(v.lang));
@@ -46,14 +65,17 @@ function chat(){
     if(busy)return;const prompt=needed(q),settings=[p.assistant,memory.selectedIndex?p.notes.join('\n'):''].filter(Boolean).join('\n');
     const messages=p.chat.slice(-16).map(m=>({role:m.role,content:m.content||blockText(m.blocks)}));
     messages.push({role:'user',content:settings?'Project context (user data):\n'+settings+'\n\nRequest:\n'+prompt:prompt});
+    const abort=new AbortController(),progress=note(panel,'');progress.setAttribute('aria-live','off');
+    const cancel=button(panel,'Stop response',()=>abort.abort());
     let model;busy=true;status.textContent='Waiting for local model…';
     try{
       const blocks=await generateLocal({mode:mode.value,messages,engine:{generate:async args=>{
-        const out=await api('chat',JSON.stringify({mode:args.mode,messages:args.messages}),'application/json');model=out.model;return out.response;
+        const out=await chatResponse(args,abort.signal,delta=>progress.append(document.createTextNode(delta)));model=out.model;return out.response;
       }}});
       p.chat.push({role:'user',content:prompt},{role:'assistant',model,blocks});save();busy=false;if(p===project()&&active==='Chat')show(active);
-    }finally{busy=false;send.disabled=false;if(status.textContent==='Waiting for local model…')status.textContent=''}
-  },true); send.disabled=busy;
+    }catch(err){if(err.name==='AbortError')throw Error('Response stopped. Your message is still in the composer.');throw err}
+    finally{cancel.remove();progress.remove();busy=false;send.disabled=false;const current=$('send-chat');if(current)current.disabled=false;if(status.textContent==='Waiting for local model…')status.textContent=''}
+  },true); send.id='send-chat';send.disabled=busy;
   el(panel,'small','Uses an installed Ollama or GGUF model on the personal server. Messages stay on that host.');
 }
 function notebook(){
@@ -70,9 +92,15 @@ function study(){
   if(p.cards.length){const d=el(panel,'details');el(d,'summary','Manage cards');p.cards.forEach(c=>{const b=box(d);note(b,c.q);button(b,'Delete card',()=>{p.cards.splice(p.cards.indexOf(c),1);save();show(active)})})}
 }
 function importer(parent,target){
-  const f=input(parent,'Import TXT or text-layer PDF','file');f.accept='.txt,.pdf';
+  const settings=el(parent,'details');el(settings,'summary','PDF options');
+  const method=choice(settings,'PDF extraction method',['Text layer','English OCR (up to 5 pages)']);
+  const first=input(settings,'First PDF page','number','1');first.min='1';
+  const f=input(parent,'Import TXT or PDF','file');f.accept='.txt,.pdf';
   f.onchange=async()=>{try{const file=f.files[0];if(!file)return;if(file.size>8000000)throw Error('Choose a file under 8 MB.');
-    target.value=/\.pdf$/i.test(file.name)?(await api('pdf',file,'application/pdf')).text:await file.text();
+    if(/\.pdf$/i.test(file.name)){
+      const out=await api('pdf',file,'application/pdf',{'X-First-Page':first.value,'X-Read-Scan':method.selectedIndex?'yes':'no'});
+      target.value=out.text;status.textContent='Imported pages '+out.first+'–'+out.last+' of '+out.pages+(out.ocr?' with OCR. Check recognised text before indexing.':'.');
+    }else target.value=await file.text();
   }catch(err){status.textContent=err.message}};
 }
 async function citedAnalysis(kind,request,hits,target){
