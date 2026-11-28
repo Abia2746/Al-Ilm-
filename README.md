@@ -4,6 +4,16 @@ Al-ʿIlm is a private, iPad-first study and AI workspace. The default setup has 
 
 [Implementation checklist](IMPLEMENTATION.md) · [Measured performance](BENCHMARKS.md) · [Product specification](SPECIFICATION.md)
 
+## Streamlit edition
+
+The real app entry point is `streamlit_app.py`. Install the packages in `requirements.txt` and the system tools in `packages.txt`, then run `streamlit run streamlit_app.py`. This opens the same project workspace in Streamlit, including Chat, Past papers, Notebook, Artifacts and Settings.
+
+Work assembles a source packet from your project, optional notebook memory, matching practice questions and optional public search. The finished page and stage checkpoints persist on this device. A closed tab resumes when reopened and explicitly continued. Chat uses a browser model. **Load free chat model** downloads a 271 MB GGUF from Hugging Face on request. Alternatively, select a local GGUF in Settings. The Streamlit process prepares the pinned browser runtime from integrity-checked npm archives on first use. PDF extraction, OCR and Office conversion send selected material to the server only after confirmation. Project data uses browser storage. Heavy vision, diffusion, GitHub automation, host-side scheduling and speech recognition require the separate personal-host edition.
+
+For an eligible Community Cloud operator, the repository is `Abia2746/Al-Ilm-`, branch `main`, entry point `streamlit_app.py`. Use the private app setting for this personal workspace. Community Cloud's hosting terms and the open-source software have different conditions. No hosted deployment is implied by this entry point. [Streamlit Community Cloud terms](https://streamlit.io/terms-of-use) · [Deployment documentation](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/deploy)
+
+To build a downloadable single-file study workspace, run `python3 portable_workspace.py Al-Ilm.html --esbuild /path/to/esbuild` (tested with esbuild 0.25.12). It opens on Work and includes the browser-based study, writing and data tools. Chat inference, PDF conversion and Office downloads use the full editions.
+
 ## Run on a computer
 
 From this repository, run `python3 server.py` and open `http://127.0.0.1:8765`. Python 3.10+ is sufficient for the base workspace. Notes, active recall, text indexing, source retrieval, CSV analysis, artifact creation, backup and restore work without model weights.

@@ -146,6 +146,34 @@ export function restoreProjects(raw, validateBlocks) {
     requireValue(!chat.length || chat[0].role === 'user');
   }
   for (const p of imported.projects) {
+    if (p.workRuns !== undefined)
+      requireValue(
+        Array.isArray(p.workRuns) &&
+          p.workRuns.every(
+            (j) =>
+              j &&
+              string(j.id) &&
+              string(j.goal) &&
+              j.goal.length <= 300 &&
+              typeof j.memory === 'boolean' &&
+              typeof j.online === 'boolean' &&
+              Number.isInteger(j.stage) &&
+              j.stage >= 0 &&
+              j.stage <= 3 &&
+              Array.isArray(j.failed) &&
+              j.failed.every(string) &&
+              Array.isArray(j.hits) &&
+              j.hits.every(
+                (h) =>
+                  h &&
+                  string(h.title) &&
+                  string(h.quote) &&
+                  Number.isInteger(h.line) &&
+                  (!h.url || /^https:\/\//.test(h.url)),
+              ) &&
+              string(j.error),
+          ),
+      );
     if (p.skills !== undefined)
       requireValue(
         Array.isArray(p.skills) &&

@@ -46,3 +46,7 @@ The comparison uses OpenAI's public [plan details](https://chatgpt.com/pricing/)
 | Proactive suggestions and scheduling | Opt-in recall reminders and durable local jobs | General proactive discovery and unattended iPad notifications |
 | Health and finance integrations | No specialised clinical, financial-account or provider integrations | Service eligibility, authorised data providers and appropriate domain evaluation |
 | Subscription benefits | Free local execution with supplied hardware and weights | OpenAI model access, hosted usage allowances, API credits, beta access and priority capacity are controlled by OpenAI |
+
+## Streamlit delivery
+
+The Streamlit entry point serves the workspace through a custom component. Real Chromium and Linux WebKit sessions opened it, loaded a GGUF, generated a chat answer, downloaded a Word document and restored a saved page after reload. Community Cloud publication and physical iPad acceptance are pending.
