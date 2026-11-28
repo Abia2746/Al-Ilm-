@@ -102,3 +102,11 @@ ALILM_BROWSER=webkit python3 -m unittest test_ui -v
 ```
 
 Python integration tests use Pillow, ReportLab, OpenSSL, Git, Node, Tesseract English data, DejaVu Sans and Poppler. Browser tests require Playwright Python and its installed browsers. ALILM_CHROMIUM can point to an existing Chromium executable. The optional live tests and benchmark commands are listed in [BENCHMARKS.md](BENCHMARKS.md).
+
+## Optional GitHub account connection (Streamlit)
+
+The public repository reader requires no credentials. Reviewed writes are optional and require a registered GitHub App with Device Flow enabled, Metadata read, Contents read/write, and Pull requests read/write. Install the app only on repositories you intend to authorise. Set `ALILM_GITHUB_APP_CLIENT_ID` to the registered GitHub App's client ID in the deployment environment. Do not use an OAuth App, shared personal access token, private key, or account password. No client secret is used by this device-flow implementation.
+
+In Al-Ilm, type "connect GitHub" or open Settings, then choose Connect GitHub. Authorise on GitHub's official page, check the connection, and select a public repository where GitHub confirms write access. Read a source file from a fresh repository inspection, edit or propose a draft, then Prepare GitHub change. Review the diff and choose Approve and publish draft PR. The server verifies the pinned default branch and existing regular text file, checks Python syntax if applicable, and creates a separate review branch. It does not merge or write to the default branch. If PR creation fails after a confirmed commit, the response points to the branch.
+
+This release supports one existing public text file under 100 kB per reviewed change. Larger-file editing, private repositories, new-file publishing, multi-file transactions, and autonomous tests are not enabled by this connector. Tokens are held in Streamlit session state for at most eight hours, not sent to the model or saved in conversation history. Disconnect clears local session authorization; revoke the GitHub App on GitHub to invalidate authorisation there. A GitHub App registration and real end-to-end deployment test are required before declaring the connection operational.
