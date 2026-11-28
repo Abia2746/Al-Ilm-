@@ -99,6 +99,11 @@ const hostOnly = new Set([
   'Build with local model',
   'Draft diagram from notes',
 ]);
+function setIcon(node,paths){
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');svg.setAttribute('class','ui-icon');
+  for(const d of paths){const path=document.createElementNS(svg.namespaceURI,'path');path.setAttribute('d',d);svg.append(path);}
+  node.replaceChildren(svg);
+}
 function button(parent, label, action, primary = false) {
   const n = el(parent, 'button', label);
   if (primary) n.className = 'primary';
@@ -1180,7 +1185,7 @@ function chat() {
   }
   const composer = el(panel, 'div');
   composer.className = 'composer';
-  const latest=button(composer,'↓ Latest message',bottom);latest.className='jump-latest';latest.hidden=true;
+  const latest=button(panel,'↓ Latest message',bottom);panel.insertBefore(latest,composer);latest.className='jump-latest';latest.hidden=true;
   thread.addEventListener('scroll',()=>{latest.hidden=thread.scrollHeight-thread.scrollTop-thread.clientHeight<100;},{passive:true});
   requestAnimationFrame(()=>{if(thread.isConnected)bottom();});
   const prefs = $('chat-settings');
@@ -1213,15 +1218,18 @@ function chat() {
   plus.setAttribute('aria-label', 'Add files and tools');
   plus.title = 'Add files and tools';
   plus.className='composer-add';
-  const tune = button(bar, 'Tools & reasoning', openPreferences);
-  tune.className = 'tune';
-  q.rows = 2;
+  composer.append(plus);setIcon(plus,['M12 5v14','M5 12h14']);
+  q.rows = 1;
   const options = el(prefs, 'div');
   options.className = 'chat-options';
   const budget = el(options, 'div'),
     context = el(options, 'div');
   const mode = choice(budget, 'Reasoning budget', modes);
-  mode.value = 'Auto';
+  try{mode.value=modes.includes(sessionStorage.getItem('alilm.effort'))?sessionStorage.getItem('alilm.effort'):'Auto';}catch{mode.value='Auto';}
+  mode.setAttribute('aria-label','Reasoning effort');mode.title='Reasoning effort';mode.className='effort-select';
+  budget.querySelector('label').textContent='Reasoning effort';
+  bar.append(mode);
+  const voiceButton=button(bar,'Voice tools',()=>show('Voice'));voiceButton.className='composer-voice';voiceButton.setAttribute('aria-label','Voice tools');voiceButton.title='Voice tools';setIcon(voiceButton,['M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0z','M5 10v1a7 7 0 0 0 14 0v-1','M12 18v4','M9 22h6']);
   el(budget, 'small', 'Auto chooses response effort from your request. High and Extra High ask the local model to review its first answer. Reviews are not independent fact checks.');
   const memory = choice(context, 'Project notes', [
     'Exclude notes',
@@ -1237,9 +1245,9 @@ function chat() {
     skill.selectedIndex = skills.findIndex((item) => item.name === p.activeSkill) + 1;
     $('preferences').showModal();
   }
-  $('model-open').textContent = 'Auto';
-  mode.onchange = () => { $('model-open').textContent = mode.value; };
+  mode.onchange = () => {try{sessionStorage.setItem('alilm.effort',mode.value);}catch{}};
   $('model-open').onclick = openPreferences;
+  $('conversation-heading').textContent=p.chatTitle||p.chat.find(m=>m.role==='user')?.content.slice(0,65)||'Al-ʿIlm';
   qualityControls(prefs);
   skill.selectedIndex = skills.findIndex((s) => s.name === p.activeSkill) + 1;
   skill.onchange = () => {
@@ -1817,9 +1825,10 @@ function chat() {
   bar.append(send);
   send.setAttribute('aria-label', 'Send to local model');
   send.title = 'Send message';
-  send.textContent = '↑';
+  setIcon(send,['M12 19V5','M5 12l7-7 7 7']);
   send.id = 'send-chat';
   send.disabled = busy;
+  const disclaimer=el(panel,'p','Al-ʿIlm can make mistakes. Check important information.');disclaimer.className='chat-disclaimer';
   q.onkeydown = (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
@@ -3640,19 +3649,27 @@ $('tool-close').onclick = () => {
   if ($('conversation').dataset.turns !== String(project().chat.length)) chat();
   $('conversation').querySelector('textarea').focus();
 };
-button(document.querySelector('nav'), 'Attach files or images', () => {
+button(document.querySelector('#toolbox nav'), 'Attach files or images', () => {
   $('toolbox').close();
   if(busy){status.textContent='Finish or stop the current response first.';return;}
   if(active!=='Chat')show('Chat');
   const attach = document.querySelector('.composer details');
   attach.hidden = false;
   attach.open = true;
-  attach.querySelector('input[type=file]').focus();
+  const picker=attach.querySelector('input[type=file]');picker.click();
 });
 for (const name of Object.keys(pages))
-  if (name !== 'Chat') button(document.querySelector('nav'), name, () => show(name));
-const connectButton=button(document.querySelector('.appbar'),'GitHub',()=>show('Connections'));
-connectButton.className='github-header-button';connectButton.title='Connect GitHub';connectButton.setAttribute('aria-label','Connect GitHub');
+  if (name !== 'Chat') button(document.querySelector('#toolbox nav'), name, () => show(name));
+const railItems=[
+ ['history-open',['M3 10l9-7 9 7','M5 9v12h14V9','M10 21v-7h4v7'],()=> $('history').showModal()],
+ ['rail-projects',['M3 7h7l2 2h9v11H3z','M3 7V4h7l2 2h7'],()=> $('history').showModal()],
+ ['rail-work',['M5 6h14v15H5z','M9 6V3h6v3','M8 13l3 3 5-6'],()=>show('Work')],
+ ['rail-tools',['M4 4h6v6H4z','M14 4h6v6h-6z','M4 14h6v6H4z','M14 14h6v6h-6z'],()=> $('toolbox').showModal()],
+ ['rail-settings',['M4 7h16','M4 12h16','M4 17h16','M8 5v4','M15 10v4','M10 15v4'],()=>show('Settings')],
+ ['rail-account',['M8 17l-3 3a4 4 0 0 1-5-5l5-5a4 4 0 0 1 6 0','M16 7l3-3a4 4 0 0 1 5 5l-5 5a4 4 0 0 1-6 0','M8 16l8-8'],()=>show('Connections')]
+];for(const [id,paths,action] of railItems){setIcon($(id),paths);$(id).onclick=action;}
+setIcon($('fresh-chat'),['M12 5H5v14h14v-7','M14 4l6 6','M10 14l1-4 7-7 3 3-7 7z']);
+setIcon($('model-open'),['M5 12h.01','M12 12h.01','M19 12h.01']);
 projects();
 show('Chat');
 setInterval(remind, 30000);
