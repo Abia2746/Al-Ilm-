@@ -992,8 +992,10 @@ function chatAttachments(parent,p){
   return {files,loading:()=>loading,clear:()=>{files.splice(0);refresh();}};
 }
 const pendingRepositoryReviews=new WeakMap();
-let conversationProject;
+let conversationProject, cancelChatDictation=()=>{};
 function chat() {
+  cancelChatDictation();
+  cancelChatDictation=()=>{};
   const p = project();
   conversationProject = p;
   const panel = $('conversation');
@@ -1070,6 +1072,7 @@ function chat() {
       interactiveTables(a);
       if(messageIndex===p.chat.length-1&&validStudyState(m.studyState)&&m.studyState.active){
         const actions=el(a,'div');actions.className='study-actions';
+        button(actions,'Record answer',()=>voiceButton.click());
         for(const label of ['Hint','Next question','Summarise this','Generate questions','End study session'])button(actions,label,()=>{if(busy||!q.isConnected)return;if(q.value.trim()){status.textContent='Send or clear your current draft first.';return;}q.value=label;q.dispatchEvent(new Event('input'));send.click();});
       }
       for(const report of m.dataReports||[])renderDataReport(a,report);
@@ -1248,7 +1251,40 @@ function chat() {
   mode.setAttribute('aria-label','Reasoning effort');mode.title='Reasoning effort';mode.className='effort-select';
   budget.querySelector('label').remove();
   bar.append(mode);
-  const voiceButton=button(bar,'Voice tools',()=>show('Voice'));voiceButton.className='composer-voice';voiceButton.setAttribute('aria-label','Voice tools');voiceButton.title='Voice tools';setIcon(voiceButton,['M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0z','M5 10v1a7 7 0 0 0 14 0v-1','M12 18v4','M9 22h6']);
+  let recognition=null,dictationTimer;
+  const dictationNote=el(panel,'p');dictationNote.className='dictation-note';dictationNote.hidden=true;dictationNote.setAttribute('role','status');panel.insertBefore(dictationNote,composer);
+  const micPaths=['M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0z','M5 10v1a7 7 0 0 0 14 0v-1','M12 18v4','M9 22h6'];
+  const voiceButton=button(bar,'Record answer',()=>{
+    if(busy)return;
+    if(recognition){recognition.stop();return;}
+    const Speech=window.SpeechRecognition||window.webkitSpeechRecognition;
+    if(!Speech){dictationNote.hidden=false;dictationNote.textContent='Browser speech recognition is unavailable. Use your keyboard dictation microphone or the separate Voice tools.';return;}
+    if(!confirm('Transcribe using your browser speech recognition? Your browser or operating system may process audio online. Al-Ilm does not store audio. Review your transcript before sending.'))return;
+    const session=new Speech(),prefix=q.value.trim();recognition=session;
+    session.lang='en-GB';session.continuous=true;session.interimResults=true;
+    dictationNote.hidden=false;dictationNote.textContent='Listening… tap the microphone again to stop.';
+    voiceButton.classList.add('recording');voiceButton.setAttribute('aria-label','Stop recording');voiceButton.title='Stop recording';setIcon(voiceButton,['M7 7h10v10H7z']);
+    let finalText='',interimText='',failed=false;
+    session.onresult=event=>{
+      if(recognition!==session||!q.isConnected)return;
+      finalText='';interimText='';
+      for(let i=0;i<event.results.length;i++){const result=event.results[i],part=result[0]?.transcript||'';if(result.isFinal)finalText+=part+' ';else interimText+=part+' ';}
+      q.value=[prefix,(finalText+interimText).trim()].filter(Boolean).join(' ');q.dispatchEvent(new Event('input'));
+    };
+    const finish=()=>{
+      if(recognition!==session)return;clearTimeout(dictationTimer);recognition=null;
+      voiceButton.classList.remove('recording');voiceButton.setAttribute('aria-label','Record answer');voiceButton.title='Record answer';setIcon(voiceButton,micPaths);
+      if(!failed){
+        q.value=[prefix,(finalText+interimText).trim()].filter(Boolean).join(' ');q.dispatchEvent(new Event('input'));
+        dictationNote.textContent=finalText.trim()||interimText.trim()?'Review the transcript, especially legal terms and case names, then send it.':'No speech was recognised. Try again or type your answer.';
+      }
+    };
+    session.onerror=e=>{if(recognition!==session)return;failed=true;dictationNote.textContent='Speech recognition could not finish ('+String(e.error||'unavailable')+'). Review captured text, type, or use keyboard dictation.';finish();};
+    session.onend=finish;
+    try{session.start();dictationTimer=setTimeout(()=>{if(recognition===session)session.stop();},90000);}
+    catch(err){failed=true;finish();dictationNote.textContent='Microphone unavailable. Check browser permissions or use keyboard dictation.';}
+  });voiceButton.className='composer-voice';voiceButton.setAttribute('aria-label','Record answer');voiceButton.title='Record answer';setIcon(voiceButton,micPaths);
+  cancelChatDictation=()=>{if(recognition){const session=recognition;recognition=null;clearTimeout(dictationTimer);session.onresult=session.onerror=session.onend=null;try{session.abort();}catch{}voiceButton.classList.remove('recording');voiceButton.setAttribute('aria-label','Record answer');setIcon(voiceButton,micPaths);}};
   el(budget, 'small', 'Choose reasoning effort directly in the message composer. Higher effort asks the local model to review its answer; it is not an independent fact check.');
   const memory = choice(context, 'Project notes', [
     'Exclude notes',
@@ -1292,6 +1328,7 @@ function chat() {
     'Send to local model',
     async () => {
       if (busy) return;
+      if(recognition){dictationNote.textContent='Stop recording and review your transcript before sending.';return;}
       if(uploads.loading())throw Error('Wait for the attachments to finish loading.');
       const prompt = q.value.trim() || (uploads.files.length?'Analyse the attached files and images.':needed(q));
       let tools = selectChatTools(prompt, Boolean(attachment.value.trim()||uploads.files.length));
@@ -3648,6 +3685,7 @@ function connections(){
   else note(panel,'GitHub account connection requires the Streamlit edition.');
 }
 function show(name) {
+  cancelChatDictation();
   if(busy && name!=='Chat'){status.textContent='Finish or stop the current response before opening a tool.';return;}
   for (const d of document.querySelectorAll('dialog[open]')) d.close();
   leaveView();
