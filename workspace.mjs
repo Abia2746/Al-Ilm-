@@ -54,6 +54,12 @@ import {
   visualRequest,
   visualText,
   flashcardQuizRequest,
+  studyRoute,
+  validStudyState,
+  studyStart,
+  studyPrompt,
+  studyResult,
+  studyFallback,
 } from './engine.mjs';
 import {
   keyedOptions,
@@ -376,7 +382,7 @@ async function chatResponse(args, signal, onDelta) {
   if (deviceModel()) {
     status.textContent = 'Responding · ' + mode + ' effort';
     const messages = [
-      { role: 'system', content: 'You are Al-Ilm, a helpful AI assistant. You can write, explain and debug code as text. Provide useful code when asked. Be accurate and concise. Use Markdown when helpful. Do not claim to have browsed, executed code or edited files unless a real tool did so.' },
+      { role: 'system', content: 'You are Al-Ilm, a helpful AI assistant. You can write, explain and debug code as text. Provide useful code when asked. Answer the actual request directly, not with a plan unless asked. Adapt depth to the learner and task. Use clear headings, lists, examples, tables or concise summaries when they materially help. Be accurate and concise. Use Markdown when helpful. Do not claim to have browsed, executed code or edited files unless a real tool did so.' },
       ...args.messages,
     ];
     const out = await deviceChat(messages, mode, signal, onDelta, (stage) => {
@@ -439,7 +445,7 @@ function blockText(blocks) {
   return blocks
     .map(
       (b) =>
-        b.type==='visual'?visualText(b):b.text ||
+        b.type==='visual'?visualText(b):b.type==='study'?b.title+'\n'+b.text:b.text ||
         [b.question, b.answer].filter(Boolean).join('\n') ||
         [b.headers, ...b.rows].map((r) => r.join(' | ')).join('\n'),
     )
@@ -447,7 +453,7 @@ function blockText(blocks) {
 }
 // Citation targets come from the actual tool result, never from model-generated URLs.
 function documentBody(blocks) {
-  return blocks.map(b=>b.type==='visual'?visualText(b):b.type==='heading'?'## '+b.text:b.type==='table'?[b.headers,...b.rows].map(row=>row.join(' | ')).join('\n'):b.type==='recall'?b.question+'\n'+b.answer:b.text||'').join('\n\n');
+  return blocks.map(b=>b.type==='visual'?visualText(b):b.type==='study'?'## '+b.title+'\n'+b.text:b.type==='heading'?'## '+b.text:b.type==='table'?[b.headers,...b.rows].map(row=>row.join(' | ')).join('\n'):b.type==='recall'?b.question+'\n'+b.answer:b.text||'').join('\n\n');
 }
 function tableCSV(blocks) {
   const tables=blocks.filter(b=>b.type==='table'&&b.headers?.length&&b.rows?.length);
@@ -1062,6 +1068,10 @@ function chat() {
       if(m.activity?.length)activityView(a,m.activity);
       renderBlocks(a, m.blocks,citations);
       interactiveTables(a);
+      if(messageIndex===p.chat.length-1&&validStudyState(m.studyState)&&m.studyState.active){
+        const actions=el(a,'div');actions.className='study-actions';
+        for(const label of ['Hint','Next question','Summarise this','Generate questions','End study session'])button(actions,label,()=>{if(busy||!q.isConnected)return;if(q.value.trim()){status.textContent='Send or clear your current draft first.';return;}q.value=label;q.dispatchEvent(new Event('input'));send.click();});
+      }
       for(const report of m.dataReports||[])renderDataReport(a,report);
       if(['GitHub · code editing','GitHub · connection required','GitHub · edit attempt'].includes(m.model)&&window.alIlmCloud?.githubConnection){
         const review=pendingRepositoryReviews.get(m), goal=m.retryGoal||p.chat[messageIndex-1]?.content||'';
@@ -1314,6 +1324,12 @@ function chat() {
       const pastedReference = attachment.value.trim();
       if (pastedReference.length > 200000) throw Error('Select a document excerpt up to 200,000 characters.');
       const excerpt = pastedReference ? relevantExcerpt(prompt, pastedReference, 1600) : '';
+      const previousStudy=validStudyState(previousAssistant?.studyState)?previousAssistant.studyState:null;
+      const studyAction=tools.kind==='chat'&&!tools.research&&!tools.artifact?(studyRoute(prompt,previousStudy)):null;
+      const priorStudySource=[...p.chat].reverse().find(m=>m.role==='user'&&(m.excerpt||m.fileEvidence?.length));
+      const referenceFile=(fileEvidence.length?fileEvidence:priorStudySource?.fileEvidence||[]).find(h=>h.matched&&h.quote?.trim())||(fileEvidence.length?fileEvidence:priorStudySource?.fileEvidence||[]).find(h=>h.quote?.trim());
+      const currentReference=excerpt||referenceFile?.quote||priorStudySource?.excerpt||'';
+      const referenceLabel=excerpt?'Pasted reference · selected passage':referenceFile?referenceFile.name+' · '+referenceFile.location+' · selected passage':priorStudySource?.excerpt?'Earlier pasted reference · selected passage':'';
       let settings = [
         p.assistant,
         artifactFormat==='xlsx'?'Produce one rectangular Markdown data table with column headers and rows. Use actual supplied data, label unknown values, and do not invent numbers.':artifactFormat==='pptx'?'Draft slides with short Markdown headings and concise bullets; each heading begins a slide.':artifactFormat?'Draft a coherent document with Markdown headings, relevant content and clearly labelled uncertainties.':'',
@@ -1352,13 +1368,39 @@ function chat() {
       send.hidden=true;
       const activity=[];let activityPanel;
       const record=(text)=>{if(activity.length>=25)return;activity.push(String(text).slice(0,240));progress.hidden=true;if(!activityPanel)activityPanel=activityView(thread,activity,true);else activityPanel.draw();bottom();};
-      let model, discoveredPairs = [], discoveredLinks = [], dataReports=[], repository, preparedReview,retryGoal;
+      let model, discoveredPairs = [], discoveredLinks = [], dataReports=[], repository, preparedReview,retryGoal,studyState;
       busy = true;
       status.textContent = 'Waiting for local model…';
       try {
         let modelBlocks, toolSources = [];
         const visual=tools.kind==='chat'&&!tools.research&&!tools.artifact&&!fileEvidence.length&&!excerpt?(visualRequest(prompt)||flashcardQuizRequest(prompt,p.cards)):null;
         if(visual){model='Al-ʿIlm · visual tools';modelBlocks=visual;}
+        else if(studyAction&&(studyAction.action==='start'||previousStudy?.active||currentReference)){
+          model='Al-ʿIlm · adaptive study';
+          const action=studyAction.action;
+          let outcome;
+          if(action==='start'||action==='topic'){
+            const topic=action==='topic'?prompt.slice(0,240):studyAction.topic;
+            const useReference=!!(excerpt||fileEvidence.length)||!topic||/^(?:this|it|the notes|the material|my notes)$/i.test(topic);
+            outcome=studyStart(topic,useReference?currentReference:'',useReference?referenceLabel:'');
+            if(useReference&&currentReference&&/^(?:this|it|the notes|the material|my notes)$/i.test(topic))outcome=studyStart('',currentReference,referenceLabel);
+          }else{
+            const state=previousStudy?.active?previousStudy:studyStart('',currentReference,referenceLabel).state;
+            if(action==='end')outcome=studyFallback(action,state,prompt);
+            else if(!state.topic)outcome=studyStart('',state.reference,state.label);
+            else{
+              status.textContent='Study · preparing '+(action==='answer'?'feedback':action)+'…';
+              try{
+                const instruction=studyPrompt(action,state,prompt);
+                const result=await generateLocal({mode:'Medium',messages:[{role:'user',content:instruction}],engine:{generate:async args=>(await chatResponse({...args,purpose:'study'},abort.signal,()=>{})).response}});
+                if(abort.signal.aborted)throw new DOMException('Stopped','AbortError');
+                outcome=studyResult(blockText(result),action,state,prompt);
+              }catch(err){if(abort.signal.aborted||err.name==='AbortError')throw err;}
+              if(!outcome)outcome=studyFallback(action,state,prompt);
+            }
+          }
+          studyState=outcome.state;modelBlocks=outcome.blocks;
+        }
         else if (tools.kind==='chat' && !tools.research && !fileEvidence.length && !excerpt && /^(?:can|could)\s+(?:u|you)\s+(?:actually\s+)?(?:code|program|write code|help (?:me )?(?:with|to) code)[?!. ]*$/i.test(prompt)) {
           model='Al-ʿIlm';
           modelBlocks=[{type:'paragraph',text:'Yes. I can help you write, explain and debug code, including Python, JavaScript, HTML and CSS.'},{type:'paragraph',text:'I can also inspect public GitHub repositories, propose source edits and downloadable patches, and run supported Python function tests. Full repository execution requires the personal host. With a configured GitHub App connection, reviewed file changes can be published from Streamlit as draft pull requests.'},{type:'paragraph',text:'Tell me what you want to build, paste your code, or share a public GitHub repository URL.'}];
@@ -1801,7 +1843,7 @@ function chat() {
             ...(fileEvidence.length ? {fileEvidence} : {}),
             ...(memoryHits.length ? { memoryHits } : {}),
           },
-          { role: 'assistant', model, blocks, ...(retryGoal?{retryGoal}:{}), ...(activity.length?{activity}:{}), ...(personalHits.length && !modelBlocks?{personalMemoryIds:personalHits.map(h=>h.id)}:{}), ...(toolSources.length ? {toolSources} : {}), ...(dataReports.length?{dataReports}:{}), ...(repository?{repository}:{}), ...(discoveredPairs.length ? {paperPairs:discoveredPairs} : {}), ...(discoveredLinks.length ? {websiteLinks:discoveredLinks} : {}) },
+          { role: 'assistant', model, blocks, ...(studyState?{studyState}:{}), ...(retryGoal?{retryGoal}:{}), ...(activity.length?{activity}:{}), ...(personalHits.length && !modelBlocks?{personalMemoryIds:personalHits.map(h=>h.id)}:{}), ...(toolSources.length ? {toolSources} : {}), ...(dataReports.length?{dataReports}:{}), ...(repository?{repository}:{}), ...(discoveredPairs.length ? {paperPairs:discoveredPairs} : {}), ...(discoveredLinks.length ? {websiteLinks:discoveredLinks} : {}) },
         );
         if(preparedReview)pendingRepositoryReviews.set(p.chat.at(-1),preparedReview);
         if ((tools.artifact || artifactFormat) && (!modelBlocks || tools.kind==='deep' || fileEvidence.length || toolSources.length)) {
