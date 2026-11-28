@@ -451,7 +451,7 @@ function chat() {
         show('Artifacts');
       });
       button(a, 'Copy response', () => navigator.clipboard.writeText(blockText(m.blocks)));
-      if (m.artifactPage !== undefined && p.pages?.[m.artifactPage]) button(a, 'Open generated page', () => { p.pageIndex=m.artifactPage;save();show('Artifacts'); });
+      if (m.artifactId && p.pages?.some(page=>page.id===m.artifactId)) button(a, 'Open generated page', () => { const index=p.pages.findIndex(page=>page.id===m.artifactId); if(index<0)throw Error('This page has been deleted.');p.pageIndex=index;save();show('Artifacts'); });
     } else {
       note(a, m.content);
       if (m.excerpt || m.memoryHits?.length) {
@@ -638,9 +638,10 @@ function chat() {
           { role: 'assistant', model, blocks, ...(toolSources.length ? {toolSources} : {}) },
         );
         if (tools.artifact && !modelBlocks) {
-          (p.pages ??= []).push({title:prompt.slice(0,200),body:blockText(blocks),history:[]});
+          const id=crypto.randomUUID();
+          (p.pages ??= []).push({id,title:prompt.slice(0,200),body:blockText(blocks),history:[]});
           p.pageIndex=p.pages.length-1;
-          p.chat.at(-1).artifactPage=p.pageIndex;
+          p.chat.at(-1).artifactId=id;
         }
         save();
         busy = false;
