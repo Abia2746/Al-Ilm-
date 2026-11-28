@@ -194,6 +194,8 @@ export function selectChatTools(prompt, hasAttachment=false) {
   const noWeb=/\b(?:do not|don't|never|without)\s+(?:search|browse|use the web|research online|look up)\b/i.test(text);
   const artifact=/^(?:please\s+)?(?:create|make|draft|write|generate|prepare)\s+(?:me\s+)?(?:an?\s+|the\s+)?(?:editable (?:document|page)|report|document|memo|essay|letter|study guide|presentation|powerpoint|word document|spreadsheet|excel workbook)\b/i.test(text);
   const unsupported=/^(?:please\s+)?(?:run|execute|test)\s+(?:this |the |my )?(?:code|script|program|tests)|^(?:please\s+)?(?:edit|modify|push|commit|fix|update)\s+(?:my |the |this )?(?:github|repository|repo)\b/i.test(text);
+  const repo=githubTarget(text);
+  if(repo&&!noWeb)return {kind:'github',repo};
   if(unsupported)return {kind:'unsupported'};
   const format=requestedArtifactFormat(text);
   if(!noWeb && deepResearchIntent(text))return {kind:'deep',artifact:true,format};
@@ -330,4 +332,10 @@ export function requestedArtifactFormat(prompt) {
  if(/\bpdf\b/i.test(t))return 'pdf';
  if(/\b(?:word document|docx|microsoft word)\b/i.test(t))return 'docx';
  return '';
+}
+
+export function githubTarget(text){
+ const m=String(text).match(/https:\/\/github\.com\/([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9_.-]{1,100})(?=\/|[?#\s<>"')]|$)/i);
+ if(!m||['.','..'].includes(m[2]))return null;
+ return (m[1]+'/'+m[2]).replace(/\.git$/i,'');
 }
