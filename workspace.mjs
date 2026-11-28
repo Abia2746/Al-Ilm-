@@ -1075,6 +1075,7 @@ function chat() {
         const actions=el(a,'div');actions.className='study-actions';
         if(m.studyState.active){
           button(actions,'Normal chat',()=>{if(busy)return;m.studyState={...m.studyState,active:false};save();show('Chat');});
+          if(m.studyState.requiresReference&&!m.studyState.reference)button(actions,'Continue without the sheet',()=>{if(busy||!q.isConnected)return;if(q.value.trim()){status.textContent='Send or clear your current draft first.';return;}q.value='Continue without the sheet';q.dispatchEvent(new Event('input'));send.click();},true);
           if(m.studyState.topic&&(!m.studyState.requiresReference||m.studyState.reference)&&!/%(?:20|0A|0D)/i.test(m.studyState.topic)){
             button(actions,'Record answer',()=>voiceButton.click());
             for(const label of ['Hint','Explain that','Next question','Summarise this','Generate questions'])button(actions,label,()=>{if(busy||!q.isConnected)return;if(q.value.trim()){status.textContent='Send or clear your current draft first.';return;}q.value=label;q.dispatchEvent(new Event('input'));send.click();});
@@ -1445,11 +1446,11 @@ function chat() {
           if(action==='start'||action==='topic'||action==='reference'){
             const opts=action==='reference'?previousStudy:studyAction;
             const topic=action==='reference'?previousStudy.topic:action==='topic'?prompt.slice(0,240):studyAction.topic;
-            const useReference=!!(excerpt||fileEvidence.length)||opts.requiresReference||!topic||/^(?:this|it|the notes|the material|my notes)$/i.test(topic);
+            const useReference=!opts.general&&(!!(inlineSheet||excerpt||fileEvidence.length)||opts.requiresReference||!topic||/^(?:this|it|the notes|the material|my notes)$/i.test(topic));
             // For a request to begin with argument one, use the opening of the actual newly supplied document, not keyword-ranked fragments.
             // Do not silently substitute an unrelated older attachment for a named master sheet.
             const explicitPrior=priorStudySource===previousUser&&/\b(?:master sheet|occupiers.? liability)\b/i.test([previousUser?.content,...(previousUser?.fileEvidence||[]).map(h=>h.name)].filter(Boolean).join(' '));
-            const selected=opts.requiresReference?(firstStudyReference||(explicitPrior?currentReference:'')):(opts.firstArgument&&firstStudyReference?firstStudyReference:currentReference);
+            const selected=opts.general?'':opts.requiresReference?(firstStudyReference||(explicitPrior?currentReference:'')):(firstStudyReference||((!topic||/^(?:this|it|the notes|the material|my notes)$/i.test(topic))?currentReference:''));
             const label=firstStudyReference?(inlineSheet||pastedReference?'Pasted master sheet · opening excerpt':studyFile.name+' · opening excerpt'):referenceLabel;
             const resolvedTopic=/^(?:this|it|the notes|the material|my notes)$/i.test(topic)?'':topic;
             outcome=studyStart(resolvedTopic,useReference?selected:'',useReference?label:'',opts);
