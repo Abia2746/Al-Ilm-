@@ -39,6 +39,20 @@ export function visualRequest(prompt){
   if(eq){const m=eq[1]===''||eq[1]==='+'?1:eq[1]==='-'?-1:Number(eq[1]),c=eq[3]?Number(eq[3])*(eq[2]==='-'?-1:1):0;return [validateVisual({type:'visual',kind:'linear',title:'Explore a linear equation',m,c})];}
   return null;
 }
+// Practice with saved reference answers, not model-invented facts.
+export function flashcardQuizRequest(prompt,cards){
+ if(!/^(?:please\s+)?(?:quiz me on|test me on|practise|practice|review)\s+(?:my\s+)?(?:saved\s+)?flashcards[.!? ]*$/i.test(String(prompt).trim()))return null;
+ const eligible=(Array.isArray(cards)?cards:[]).filter(c=>c&&typeof c.q==='string'&&c.q.trim()&&c.q.length<=500&&typeof c.a==='string'&&c.a.trim()&&c.a.length<=180);
+ const answers=[...new Set(eligible.map(c=>c.a.trim()))];
+ if(!eligible.length)return [{type:'paragraph',text:'No suitable saved flashcards found. Add a question and reference answer in Active recall first.'}];
+ if(answers.length<3)return eligible.slice(0,12).map(c=>({type:'recall',question:c.q,answer:c.a}));
+ const questions=eligible.slice(0,12).map((c,i)=>{
+  const correctAnswer=c.a.trim(),other=answers.filter(x=>x!==correctAnswer).slice(0,3),correct=i%(other.length+1);
+  other.splice(correct,0,correctAnswer);
+  return {question:c.q,options:other,correct,explanation:'Compared with your saved reference answer.'};
+ });
+ return [{type:'paragraph',text:'Practice using your saved reference answers. Other choices are taken from your flashcards; the score checks the saved answer, not every potentially valid interpretation.'},validateVisual({type:'visual',kind:'quiz',title:'Flashcard practice',questions})];
+}
 export function linearPoints(m,c){
   if(!Number.isFinite(m)||!Number.isFinite(c)||Math.abs(m)>10||Math.abs(c)>20)throw Error('Invalid equation');
   return Array.from({length:21},(_,i)=>({x:i-10,y:m*(i-10)+c}));
@@ -89,7 +103,7 @@ export function renderVisual(parent,raw){
      b.points.forEach((p,i)=>{const c=svg(graph,'circle',{cx:X(i),cy:Y(p.value),r:4,class:'visual-point'});svg(c,'title').textContent=p.label+': '+p.value;});
      const table=add(card,'details');add(table,'summary','View all data values');const list=add(table,'ul');b.points.forEach(p=>add(list,'li',p.label+': '+p.value));
    }
-   add(card,'small','Values supplied by you. No external data retrieved.');
+   add(card,'small','This chart uses the displayed data; it does not independently verify external facts.');
  }
  return card;
 }
