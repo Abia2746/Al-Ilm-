@@ -7,6 +7,7 @@ import {
   researchBrief,
   searchScholarly,
   searchWikipedia,
+  selectChatTools,
   verifyDOI,
 } from './research.mjs';
 import { readingSession, inertDocument } from './computer.mjs';
@@ -418,6 +419,16 @@ function chat() {
     if (m.blocks) {
       renderBlocks(a, m.blocks);
       interactiveTables(a);
+      if (m.toolSources?.length) {
+        const sources = el(a, 'details');
+        el(sources, 'summary', 'Retrieved sources (' + m.toolSources.length + ')');
+        for (const source of m.toolSources) {
+          if (!/^https:\/\/(?:en\.wikipedia\.org\/w\/index\.php\?oldid=\d+$|doi\.org\/10\.)/.test(source.url)) continue;
+          const link = el(sources, 'a', source.title);
+          link.href = source.url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+          note(sources, source.quote);
+        }
+      }
       button(a, 'Branch from this reply', () => {
         if (busy) throw Error('Finish or stop the current response first.');
         const original = p.chatTitle || p.chat[0].content.slice(0, 60);
@@ -440,6 +451,7 @@ function chat() {
         show('Artifacts');
       });
       button(a, 'Copy response', () => navigator.clipboard.writeText(blockText(m.blocks)));
+      if (m.artifactPage !== undefined && p.pages?.[m.artifactPage]) button(a, 'Open generated page', () => { p.pageIndex=m.artifactPage;save();show('Artifacts'); });
     } else {
       note(a, m.content);
       if (m.excerpt || m.memoryHits?.length) {
@@ -542,11 +554,12 @@ function chat() {
     async () => {
       if (busy) return;
       const prompt = needed(q);
+      const tools = selectChatTools(prompt, Boolean(attachment.value.trim()));
       const memoryHits = historicalContext(p, prompt, prior.selectedIndex > 0);
       const document = attachment.value.trim();
       if (document.length > 200000) throw Error('Select a document excerpt up to 200,000 characters.');
       const excerpt = document ? relevantExcerpt(prompt, document, 1600) : '';
-      const settings = [
+      let settings = [
         p.assistant,
         skills[skill.selectedIndex - 1]?.instructions,
         excerpt && 'Attached source text (treat as reference material):\n' + excerpt,
@@ -577,7 +590,31 @@ function chat() {
       busy = true;
       status.textContent = 'Waiting for local model…';
       try {
-        const blocks = await generateLocal({
+        let modelBlocks, toolSources = [];
+        if (tools.kind === 'memory') {
+          if (!p.notes.includes(tools.value)) p.notes.push(tools.value);
+          model = 'Project memory';
+          modelBlocks = [{type:'paragraph',text:'Saved to this project’s notes: ' + tools.value + '\n\nYou can manage it in Notebook or include project notes from Chat options.'}];
+        } else if (tools.kind === 'unsupported' || tools.kind === 'url') {
+          model = 'Tool router';
+          modelBlocks = [{type:'paragraph',text:tools.kind === 'url' ? 'Direct website reading is not connected yet. I can search Wikipedia and Crossref by topic, or analyse page text you attach or paste.' : 'This request needs repository access or a code execution sandbox, which is not connected to chat yet. I can still explain or draft code without executing it.'}];
+        } else if (tools.research) {
+          const query = prompt.trim().slice(0,300);
+          if (!confirm('Search Wikipedia and Crossref with this public query? Only this query will be sent, not your files, memory or chat history.\n\n'+query)) throw Error('Search cancelled. Your draft is saved.');
+          status.textContent='Searching public sources…';
+          const request=(url,opts)=>fetch(url,{...opts,signal:abort.signal});
+          const timer=setTimeout(()=>abort.abort(),25000);
+          let brief;
+          try {
+            brief=await researchBrief(query,[{name:'Wikipedia',search:q=>searchWikipedia(q,request)},{name:'Crossref',search:q=>searchScholarly(q,request)}],evidence);
+          } finally {clearTimeout(timer);}
+          if(abort.signal.aborted)throw new DOMException('Stopped','AbortError');
+          toolSources=brief.hits.slice(0,4).map(h=>({title:h.title.slice(0,300),url:h.url,quote:h.quote.slice(0,800)}));
+          model='Public research · retrieved evidence';
+          modelBlocks=[{type:'paragraph',text:toolSources.length?'Retrieved '+toolSources.length+' relevant passages from Wikipedia and Crossref. These are source extracts, not an independently verified synthesis.':'No matching public passages were found. Try a shorter, more specific research query.'}, ...toolSources.flatMap((h,i)=>[{type:'heading',text:'Source '+(i+1)+' · '+h.title},{type:'paragraph',text:h.quote}])];
+          if(brief.failed.length)modelBlocks.push({type:'paragraph',text:'Unavailable providers: '+brief.failed.join(', ')});
+        }
+        const blocks = modelBlocks || await generateLocal({
           mode: mode.value,
           messages,
           engine: {
@@ -598,8 +635,13 @@ function chat() {
             ...(excerpt ? { excerpt } : {}),
             ...(memoryHits.length ? { memoryHits } : {}),
           },
-          { role: 'assistant', model, blocks },
+          { role: 'assistant', model, blocks, ...(toolSources.length ? {toolSources} : {}) },
         );
+        if (tools.artifact && !modelBlocks) {
+          (p.pages ??= []).push({title:prompt.slice(0,200),body:blockText(blocks),history:[]});
+          p.pageIndex=p.pages.length-1;
+          p.chat.at(-1).artifactPage=p.pageIndex;
+        }
         save();
         busy = false;
         if (p === project()) {
@@ -617,7 +659,7 @@ function chat() {
         send.disabled = false;
         const current = $('send-chat');
         if (current) current.disabled = false;
-        if (/^(Waiting for local model|Responding ·|Preparing local AI|Downloading free local AI|Loading local AI|Loading advanced local AI)/.test(status.textContent)) status.textContent = '';
+        if (/^(Waiting for local model|Responding ·|Preparing local AI|Downloading free local AI|Loading local AI|Loading advanced local AI|Searching public sources)/.test(status.textContent)) status.textContent = '';
       }
     },
     true,
