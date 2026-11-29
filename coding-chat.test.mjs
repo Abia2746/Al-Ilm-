@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {codingRequest, generationBudget} from './device.mjs';
+import {blanketCodingRefusal, codingRequest, generationBudget} from './device.mjs';
 import {markdownParts, codeTokens, codeFilename} from './markdown.mjs';
 
 test('detect programming and relevant followups',()=>{
@@ -9,6 +9,12 @@ test('detect programming and relevant followups',()=>{
   assert.equal(codingRequest([{role:'assistant',content:'Here is code'},{role:'user',content:'What is the capital of France?'}]),false);
   assert.equal(codingRequest([{role:'user',content:'What is photosynthesis?'}]),false);
   assert.ok(generationBudget('High',true)>generationBudget('High'));
+});
+test('recognize boilerplate capability disclaimers without retrying contextual refusals',()=>{
+  assert.equal(blanketCodingRefusal("I'm sorry for the confusion, but as an AI, I don't have the ability to code. I'm designed to provide explanations and answer questions about programming concepts, but I don't have the capability to write code."),true);
+  assert.equal(blanketCodingRefusal("As an AI, I don't have the ability to code. I'm designed to provide explanations."),true);
+  assert.equal(blanketCodingRefusal("I cannot write code for credential theft."),false);
+  assert.equal(blanketCodingRefusal("I can't run your code here, but here's an example."),false);
 });
 test('code preserves language, source and completion status',()=>{
   assert.deepEqual(markdownParts('```python\nprint(1)\n```',true),[{tag:'pre',text:'print(1)',language:'python',closed:true}]);

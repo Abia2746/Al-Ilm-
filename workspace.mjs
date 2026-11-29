@@ -1342,6 +1342,19 @@ function chat() {
   if(uploads.files.length){attach.hidden=false;attach.open=true;}
   const attachment = input(attach, 'Optional pasted reference text');
   el(attach, 'small', 'Up to four files, 8 MB each. Extracted full text stays in this tab until sent; selected excerpts are saved in the conversation. PDF and Office extraction requires sharing the file with the app host. Long files are analysed using selected passages.');
+  if(!p.chat.length){
+    const shortcuts=el(thread,'div');shortcuts.className='chat-shortcuts';
+    shortcuts.setAttribute('role','group');shortcuts.setAttribute('aria-label','Quick actions');
+    const openDraft=prefix=>{
+      if(!q.value.trim()){q.value=prefix;q.dispatchEvent(new Event('input'));}
+      q.focus();
+    };
+    button(shortcuts,'Attach a file',()=>{
+      attach.hidden=false;attach.open=true;attach.querySelector('input[type=file]').click();
+    });
+    button(shortcuts,'Search the web',()=>openDraft('Search the web for '));
+    button(shortcuts,'Write code',()=>openDraft('Write code to '));
+  }
   const send = button(
     composer,
     'Send to local model',
@@ -1489,9 +1502,12 @@ function chat() {
           }
           studyState=outcome.state;modelBlocks=outcome.blocks;
         }
-        else if (tools.kind==='chat' && !tools.research && !fileEvidence.length && !excerpt && /^(?:can|could)\s+(?:u|you)\s+(?:actually\s+)?(?:code|program|write code|help (?:me )?(?:with|to) code)[?!. ]*$/i.test(prompt)) {
+        else if (tools.capabilities) {
           model='Al-ʿIlm';
-          modelBlocks=[{type:'paragraph',text:'Yes. I can help you write, explain and debug code, including Python, JavaScript, HTML and CSS.'},{type:'paragraph',text:'I can also inspect public GitHub repositories, propose source edits and downloadable patches, and run supported Python function tests. Full repository execution requires the personal host. With a configured GitHub App connection, reviewed file changes can be published from Streamlit as draft pull requests.'},{type:'paragraph',text:'Tell me what you want to build, paste your code, or share a public GitHub repository URL.'}];
+          modelBlocks=[
+            {type:'paragraph',text:'Yes. I can read uploaded files, research public websites, and write, explain or debug code in chat.'},
+            {type:'paragraph',text:'Attach a file and tell me what you want to find, paste a public URL and ask what to compare, or describe what you want the code to do.'},
+          ];
         } else if (tools.kind === 'memory') {
           model='Memory controls';
           if(/^\s*(?:please\s+)?remember\b/i.test(prompt)){

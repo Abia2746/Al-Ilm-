@@ -13,3 +13,10 @@ test('explicit memory, unsupported tool, URL and search opt-out',()=>{
  assert.equal(selectChatTools('Run this code').kind,'unsupported');
  assert.equal(selectChatTools("Don't search the web").research,false);
 });
+test('capability questions stay in chat while concrete requests keep their tool',()=>{
+ assert.deepEqual(selectChatTools('Can you read files, research websites & code?'),{kind:'chat',capabilities:true});
+ assert.equal(selectChatTools('Could you actually write code?').capabilities,true);
+ assert.equal(selectChatTools('Can you research websites about the weather?').research,true);
+ assert.equal(selectChatTools('Can you read files?',true).attachment,true);
+ assert.equal(selectChatTools('Can you read https://example.org?').kind,'url');
+});

@@ -688,6 +688,9 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-seri
 .appbar button:active,.compose-bar button:active{transform:scale(.97)}
 #model-open::after{content:' ⌄';font-size:.9em}
 .welcome{font-weight:570;letter-spacing:-.04em;font-size:clamp(1.7rem,3.5vw,2.4rem)}
+.chat-shortcuts{display:flex;justify-content:center;flex-wrap:wrap;gap:.5rem;margin:0 auto 1.1rem}
+.chat-shortcuts button{margin:0;padding:.45rem .85rem;border-radius:999px;background:var(--card);font-size:.86rem}
+.chat-shortcuts button:hover{border-color:var(--accent);background:var(--soft)}
 .chat-thread{gap:1.5rem}
 .message.assistant{width:100%;padding:.5rem 0 .8rem;overflow:visible}
 .message.assistant>strong:first-child{font-size:.72rem;font-weight:560;color:var(--mute);letter-spacing:.01em;display:block;margin-bottom:.5rem}

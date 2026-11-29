@@ -195,9 +195,15 @@ export function codeEditIntent(prompt){
     /^\s*(?:please\s+)?(?:can you\s+|could you\s+)?(?:edit|modify|change|fix|update|refactor|patch)\s+(?:my\s+|the\s+|this\s+)?[\w./-]+\.(?:py|js|mjs|ts|tsx|jsx|html|css|json|md)\b/i.test(text);
 }
 
+const capabilityAction='(?:code|program|write code|help (?:me )?(?:with|to) code|read (?:uploaded |attached )?(?:files|documents)|(?:research|read|browse) (?:public )?(?:websites|webpages|the web)|search (?:the web|online))';
+const capabilityQuestion=new RegExp(
+  '^(?:(?:can|could|do) (?:u|you) (?:actually )?|are you able to )'+capabilityAction+
+  '(?:(?:\\s*,?\\s+(?:and |or )?|\\s*[,/&+]+\\s*)'+capabilityAction+')*[?!. ]*$','i');
+
 // Deterministic routing; model output never authorizes a tool call.
 export function selectChatTools(prompt, hasAttachment=false) {
   const text=String(prompt).trim();
+  if(!hasAttachment && capabilityQuestion.test(text))return {kind:'chat',capabilities:true};
   const note=text.match(/^(?:please\s+)?(?:remember(?: that)?|save (?:a |this )?note(?: that)?|make a note that)\s+(.+)$/is);
   if(note && note[1].length<=4000)return {kind:'memory',value:note[1].trim()};
   const url=/https?:\/\/[^\s<>]+/i.test(text) || websiteURLs(text).length > 0;
