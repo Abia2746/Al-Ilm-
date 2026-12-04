@@ -112,3 +112,7 @@ Users open GitHub in the toolbar, choose Connect, approve on GitHub, then return
 The browser callback uses a short-lived random state, PKCE, one-time in-process handoff, and session-bound token exchange. Keep the original tab open; a process restart or callback on a different worker requires restarting the authorization. This is a single-process Streamlit prototype, not durable multi-instance OAuth infrastructure.
 
 Publishing is limited to one existing public text file under 100 kB per reviewed change. The server verifies the pinned default branch and creates a separate review branch and draft PR. It never merges to main. Private repos, multi-file changes and autonomous behavioral testing are not enabled by this connector. Tokens remain in session state for at most eight hours. Disconnect locally and revoke access on GitHub if needed. A real app registration and end-to-end authorization test are required before production use.
+
+## Engineering Principles
+
+Al-Ilm prioritises accurate reasoning, reviewed changes, independent testing and secure, user-authorised integrations.
